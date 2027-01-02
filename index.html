@@ -1369,7 +1369,7 @@ async function launchPortal() {
         
     document.getElementById('main-content').classList.add('anim-fade-in');
         
-    setGreetingAndQuote(); loadGlanceData(); renderCalendar(); loadNotepad();
+    setGreetingAndQuote(); loadGlanceData(); renderCalendar(); loadNotepad(); initCountdown(); initPetSync();
         
     document.getElementById('linked-devices-btn').style.display = 'flex';
     await initSession();
@@ -2226,20 +2226,48 @@ document.getElementById('export-pdf-btn')?.addEventListener('click', () => {
 let countdownInterval;
 let targetExamDate = null;
 let currentCountdownData = null;
+let _countdownUnsubscribe = null;
+let _countdownMigrated = false;
+
+function normalizeCountdownTimestamp(rawDate) {
+    if (rawDate === null || rawDate === undefined || rawDate === '') return null;
+    if (typeof rawDate === 'object' && typeof rawDate.toMillis === 'function') {
+        return rawDate.toMillis();
+    }
+    const ms = typeof rawDate === 'number' ? rawDate : new Date(rawDate).getTime();
+    return Number.isFinite(ms) ? ms : null;
+}
+
+function getCachedCountdown() {
+    try {
+        const parsed = JSON.parse(localStorage.getItem('examCountdownData') || 'null');
+        if (!parsed) return null;
+        const ms = normalizeCountdownTimestamp(parsed.date);
+        if (ms === null) return null;
+        return { name: parsed.name || 'Target Exam', date: ms };
+    } catch (e) {
+        return null;
+    }
+}
 
 function applyCountdownData(savedData) {
-    currentCountdownData = savedData || null;
+    const normalized = savedData ? (() => {
+        const ms = normalizeCountdownTimestamp(savedData.date);
+        return ms !== null ? { name: savedData.name || 'Target Exam', date: ms } : null;
+    })() : null;
 
-    if (savedData && savedData.date) {
-        localStorage.setItem('examCountdownData', JSON.stringify(savedData));
-        document.getElementById('exam-name-display').innerText = savedData.name || 'Target Exam';
+    currentCountdownData = normalized;
 
-        const dateObj = new Date(savedData.date);
+    if (normalized) {
+        localStorage.setItem('examCountdownData', JSON.stringify(normalized));
+        document.getElementById('exam-name-display').innerText = normalized.name;
+
+        const dateObj = new Date(normalized.date);
         const options = { weekday: 'short', year: 'numeric', month: 'long', day: 'numeric', hour: '2-digit', minute: '2-digit' };
         document.getElementById('exam-date-display').innerText = `Target: ${dateObj.toLocaleDateString('en-IN', options)}`;
         document.getElementById('exam-date-display').style.color = "#94a3b8";
 
-        targetExamDate = dateObj.getTime();
+        targetExamDate = normalized.date;
         startCountdownEngine();
     } else {
         if (countdownInterval) clearInterval(countdownInterval);
@@ -2256,19 +2284,46 @@ function applyCountdownData(savedData) {
 
 function initCountdown() {
     // Show cached value immediately while Firebase syncs
-    const cachedData = JSON.parse(localStorage.getItem('examCountdownData') || 'null');
-    if (cachedData && cachedData.date) {
+    const cachedData = getCachedCountdown();
+    if (cachedData) {
         applyCountdownData(cachedData);
     }
 
+    if (!db) {
+        console.warn("Firestore unavailable; Exam Countdown running in local mode.");
+        return;
+    }
+
+    if (_countdownUnsubscribe) return;
+
     // Real-time sync with Firestore
-    db.collection('portalData').doc('examCountdown').onSnapshot((doc) => {
-        if (doc.exists && doc.data().date) {
-            const data = doc.data();
-            applyCountdownData({ name: data.name || 'Target Exam', date: data.date });
+    _countdownUnsubscribe = db.collection('portalData').doc('examCountdown').onSnapshot((doc) => {
+        if (doc.exists) {
+            const data = doc.data() || {};
+            const ms = normalizeCountdownTimestamp(data.date);
+            if (ms !== null) {
+                applyCountdownData({ name: data.name || 'Target Exam', date: ms });
+            } else {
+                localStorage.removeItem('examCountdownData');
+                applyCountdownData(null);
+            }
         } else {
-            localStorage.removeItem('examCountdownData');
-            applyCountdownData(null);
+            // Cloud document doesn't exist yet: migrate existing local countdown instead of deleting it!
+            const localData = getCachedCountdown();
+            if (localData && !_countdownMigrated) {
+                _countdownMigrated = true;
+                applyCountdownData(localData);
+                db.collection('portalData').doc('examCountdown').set({
+                    ...localData,
+                    lastUpdated: firebase.firestore.FieldValue.serverTimestamp()
+                }, { merge: true }).then(() => {
+                    showToast("Exam countdown migrated to cloud!", "success");
+                }).catch((err) => {
+                    console.error("Failed to migrate exam countdown to cloud:", err);
+                });
+            } else if (!localData) {
+                applyCountdownData(null);
+            }
         }
     }, (error) => {
         console.error("Error syncing exam countdown:", error);
@@ -2317,7 +2372,7 @@ function toggleCountdownEdit() {
         displayView.style.display = 'none';
         editView.style.display = 'block';
         
-        const savedData = currentCountdownData || JSON.parse(localStorage.getItem('examCountdownData') || 'null');
+        const savedData = currentCountdownData || getCachedCountdown();
         if (savedData) {
             document.getElementById('cd-name-input').value = savedData.name || '';
             if (savedData.date) {
@@ -2335,28 +2390,36 @@ function toggleCountdownEdit() {
 async function saveCountdown() {
     const name = document.getElementById('cd-name-input').value.trim();
     const dateVal = document.getElementById('cd-date-input').value;
+    const parsedMs = dateVal ? new Date(dateVal).getTime() : NaN;
     
-    if (!dateVal) {
+    if (!dateVal || !Number.isFinite(parsedMs)) {
         showToast("Please select a valid date & time.", "error");
         return;
     }
     
     const dataToSave = {
         name: name || "Target Exam",
-        date: new Date(dateVal).getTime()
+        date: parsedMs
     };
+
+    // Update local cache & UI immediately so user never loses their input
+    applyCountdownData(dataToSave);
+    toggleCountdownEdit();
+
+    if (!db) {
+        showToast("Saved locally (cloud unavailable).", "error");
+        return;
+    }
 
     try {
         await db.collection('portalData').doc('examCountdown').set({
             ...dataToSave,
             lastUpdated: firebase.firestore.FieldValue.serverTimestamp()
         }, { merge: true });
-        localStorage.setItem('examCountdownData', JSON.stringify(dataToSave));
         showToast("Countdown synced to cloud!", "success");
-        toggleCountdownEdit();
     } catch (e) {
         console.error("Error saving exam countdown:", e);
-        showToast("Failed to save countdown to cloud.", "error");
+        showToast(`Saved locally, cloud sync failed (${e.code || 'error'}).`, "error");
     }
 }
 
@@ -2364,14 +2427,40 @@ async function saveCountdown() {
 initCountdown();
 
 // ==========================================
-// STUDY PET LOGIC
+// STUDY PET LOGIC (FIREBASE SYNCED)
 // ==========================================
+let _petUnsubscribe = null;
+let _petMigrated = false;
+let _petCloudLoaded = false;
 let petData = JSON.parse(localStorage.getItem('studyPetData')) || {
     waterDrops: 0,
     health: 100,
     lastUpdateDate: getLocalISOString(new Date()),
     lastWaterEarnedDate: null
 };
+
+function initPetSync() {
+    if (!db || _petUnsubscribe) return;
+    _petUnsubscribe = db.collection('portalData').doc('studyPet').onSnapshot((doc) => {
+        _petCloudLoaded = true;
+        if (doc.exists) {
+            const data = doc.data() || {};
+            petData = {
+                waterDrops: typeof data.waterDrops === 'number' ? data.waterDrops : (petData.waterDrops || 0),
+                health: typeof data.health === 'number' ? data.health : (petData.health ?? 100),
+                lastUpdateDate: data.lastUpdateDate || petData.lastUpdateDate || getLocalISOString(new Date()),
+                lastWaterEarnedDate: data.lastWaterEarnedDate ?? petData.lastWaterEarnedDate ?? null
+            };
+            localStorage.setItem('studyPetData', JSON.stringify(petData));
+            updatePetUI();
+        } else if (!_petMigrated) {
+            _petMigrated = true;
+            savePetData();
+        }
+    }, (error) => {
+        console.error("Error syncing study plant:", error);
+    });
+}
 
 // Define your exact progression curve
 const PET_LEVELS = [
@@ -2451,6 +2540,14 @@ function waterPet() {
 
 function savePetData() {
     localStorage.setItem('studyPetData', JSON.stringify(petData));
+    if (db && _petCloudLoaded) {
+        db.collection('portalData').doc('studyPet').set({
+            ...petData,
+            lastUpdated: firebase.firestore.FieldValue.serverTimestamp()
+        }, { merge: true }).catch((err) => {
+            console.error("Error syncing study plant to cloud:", err);
+        });
+    }
 }
 
 function checkPetDailyHealth() {
