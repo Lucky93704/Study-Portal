@@ -6,7 +6,29 @@
 <title>Reasoning Doubts</title>
 <script src="https://www.gstatic.com/firebasejs/10.8.1/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.8.1/firebase-firestore-compat.js"></script>
-<script src="shared.js?v=2"></script>
+<script src="shared.js?v=3"></script>
+<script>
+window.MathJax = {
+    tex: {
+        inlineMath: [['$', '$'], ['\\(', '\\)']],
+        displayMath: [['$$', '$$'], ['\\[', '\\]']],
+        processEscapes: true,
+        processEnvironments: true
+    },
+    options: {
+        skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code']
+    },
+    startup: {
+        typeset: false,
+        ready: () => {
+            MathJax.startup.defaultReady();
+            if (typeof flushPendingMath === 'function') {
+                flushPendingMath();
+            }
+        }
+    }
+};
+</script>
 <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/browser-image-compression@2.0.2/dist/browser-image-compression.js"></script>
@@ -153,6 +175,8 @@ svg { fill: currentColor; }
 
 .mistake { color: var(--error); margin: 10px 0; }
 .solution { color: #22c55e; margin: 10px 0 0 0;}
+mjx-container { overflow-x: auto; overflow-y: hidden; max-width: 100%; }
+mjx-container[display="true"] { margin: 8px 0 !important; }
 .attachment-preview { max-width: 100%; max-height: 300px; border-radius: 6px; margin-top: 10px; border: 1px solid var(--border); }
 .pdf-badge { display: inline-flex; align-items: center; gap: 8px; color: white; padding: 8px 12px; border-radius: 6px; font-size: 0.85rem; margin-top: 10px; text-decoration: none; font-weight: bold;}
 

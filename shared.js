@@ -155,20 +155,63 @@ document.addEventListener('click', function (event) {
     }
 });
 
+let _pendingMathElements = [];
+
+function flushPendingMath() {
+    if (!window.MathJax || typeof window.MathJax.typesetPromise !== 'function') return;
+    if (_pendingMathElements.length === 0) return;
+    const batch = _pendingMathElements.splice(0);
+    typesetMath(batch);
+}
+
+function typesetMath(elements) {
+    const targets = (Array.isArray(elements) ? elements : [elements]).filter(Boolean);
+    if (targets.length === 0) return;
+
+    if (window.MathJax && typeof window.MathJax.typesetPromise === 'function') {
+        const ready = window.MathJax.startup && window.MathJax.startup.promise
+            ? window.MathJax.startup.promise
+            : Promise.resolve();
+        ready
+            .then(() => {
+                if (typeof window.MathJax.typesetClear === 'function') {
+                    window.MathJax.typesetClear(targets);
+                }
+                return window.MathJax.typesetPromise(targets);
+            })
+            .catch((err) => console.log('MathJax error: ', err));
+        return;
+    }
+
+    targets.forEach(el => {
+        if (!_pendingMathElements.includes(el)) _pendingMathElements.push(el);
+    });
+}
+
 function parseMarkdown(text) {
     if (!text) return '';
     let html = escapeHTML(text);
     const mathBlocks = [];
-    html = html.replace(/(\$\$[\s\S]*?\$\$|\\\[[\s\S]*?\\\]|\\\([\s\S]*?\\\))/g, (match) => {
+    // 1. Protect display math ($$...$$, \[...\]), inline \(...\), and LaTeX environments (\begin{...}...\end{...})
+    html = html.replace(/(\$\$[\s\S]*?\$\$|\\\[[\s\S]*?\\\]|\\\([\s\S]*?\\\)|\\begin\{([a-zA-Z*]+)\}[\s\S]*?\\end\{\2\})/g, (match) => {
         const idx = mathBlocks.push(match) - 1;
-        return `\u0000MATH${idx}\u0000`;
+        return `@@MATH_BLOCK_${idx}@@`;
+    });
+    // 2. Protect inline $...$ math (supports $x^2$ and $ x^2 $, while ignoring escaped \$ and plain "$5 and $10")
+    html = html.replace(/(?<!\\)\$(?!\$)((?:\\.|[^$\n])+?)(?<!\\)\$(?!\$)/g, (match, inner) => {
+        const hasMathChars = /[\\^_{}=+\-/<>]|&lt;|&gt;|&amp;|\w\s+\*\s+\w/.test(inner);
+        const tight = !/^\s|\s$/.test(inner);
+        if (!tight && !hasMathChars) return match;
+        if (/^\d/.test(inner) && /\s$/.test(inner)) return match;
+        const idx = mathBlocks.push(match) - 1;
+        return `@@MATH_BLOCK_${idx}@@`;
     });
     html = html.replace(/\n/g, '<br>');
     html = html.replace(/\*\*([^\s*](?:[\s\S]*?[^\s*])?)\*\*/g, '<strong>$1</strong>');
     html = html.replace(/\*([^\s*](?:[^*]*[^\s*])?)\*/g, '<em>$1</em>');
     html = html.replace(/__([^\s_](?:[\s\S]*?[^\s_])?)__/g, '<u>$1</u>');
     html = html.replace(/==([^\s=](?:[\s\S]*?[^\s=])?)==/g, '<mark>$1</mark>');
-    html = html.replace(/\u0000MATH(\d+)\u0000/g, (_, idx) => mathBlocks[Number(idx)]);
+    html = html.replace(/@@MATH_BLOCK_(\d+)@@/g, (_, idx) => mathBlocks[Number(idx)]);
     return html;
 }
 
@@ -364,7 +407,7 @@ function handleGlobalSearch() {
         div.innerHTML = `
             <div style="display:flex; align-items:center; flex-wrap:wrap; margin-bottom: 5px;">${tagHTML} ${statusHTML} ${extraBadges}</div>
             <div class="question-header">
-                <div class="q-title-row" onclick="document.getElementById('q-search-${item.id}').classList.toggle('expanded')">
+                <div class="q-title-row" onclick="toggleSearchDetails('${escapeHTML(item.id)}')">
                     ${_chevronIcon}
                     <h4>${qTextHTML}</h4>
                 </div>
@@ -379,8 +422,16 @@ function handleGlobalSearch() {
         resultsContainer.appendChild(div);
     });
 
-    if (window.MathJax) {
-        MathJax.typesetPromise([resultsContainer]).catch((err) => console.log('MathJax error: ', err));
+    typesetMath(resultsContainer);
+}
+
+function toggleSearchDetails(id) {
+    const item = document.getElementById(`q-search-${id}`);
+    if (!item) return;
+    const isExpanded = item.classList.toggle('expanded');
+    if (isExpanded) {
+        const details = item.querySelector('.question-details');
+        if (details) typesetMath(details);
     }
 }
 
@@ -460,7 +511,12 @@ function openQuestionsList(mode) {
 
 function toggleDetails(id) {
     const item = document.getElementById(`q-item-${id}`);
-    if (item) item.classList.toggle('expanded');
+    if (!item) return;
+    const isExpanded = item.classList.toggle('expanded');
+    if (isExpanded) {
+        const details = item.querySelector('.question-details');
+        if (details) typesetMath(details);
+    }
 }
 
 function getTagHTML(tag) {
@@ -532,9 +588,7 @@ function renderQuestions() {
         container.appendChild(div);
     });
 
-    if (window.MathJax) {
-        MathJax.typesetPromise([container]).catch((err) => console.log('MathJax error: ', err));
-    }
+    typesetMath(container);
 }
 
 function toggleFlashcardMode() {
@@ -611,14 +665,14 @@ function renderFlashcard() {
         </div>
     `;
 
-    if (window.MathJax) {
-        MathJax.typesetPromise([card]).catch((err) => console.log('MathJax error: ', err));
-    }
+    typesetMath(card);
 }
 
 function revealFlashcard() {
     document.querySelector('.fc-reveal-btn').style.display = 'none';
-    document.getElementById('fc-details-block').style.display = 'block';
+    const detailsBlock = document.getElementById('fc-details-block');
+    detailsBlock.style.display = 'block';
+    typesetMath(detailsBlock);
 }
 
 function nextFlashcard() {
