@@ -8,13 +8,14 @@
 <script src="https://www.gstatic.com/firebasejs/10.8.1/firebase-firestore-compat.js"></script>
 <script src="shared.js?v=2" data-no-auth></script>
 <style>
-:root { --primary: #60a5fa; --secondary: #93c5fd; --bg: #0f172a; --card-bg: #1e293b; --text: #f8fafc; --border: #334155; --error: #f87171; --success: #4ade80; --target: #a78bfa;}
+:root { --primary: #60a5fa; --secondary: #93c5fd; --bg: #0f172a; --card-bg: #1e293b; --text: #f8fafc; --border: #334155; --error: #f87171; --success: #4ade80; --target: #a78bfa; --warning: #fbbf24; }
 body { font-family: 'Segoe UI', sans-serif; background: var(--bg); color: var(--text); padding: 40px 20px; max-width: 1000px; margin: auto; overflow-x: hidden; }
 a { text-decoration: none; }
 
 /* Cool Loading Overlay (Matching other dashboards) */
 #loading-overlay { position: fixed; top: 0; left: 0; right: 0; bottom: 0; background: var(--bg); display: flex; flex-direction: column; align-items: center; justify-content: center; z-index: 9999; opacity: 1; transition: opacity 0.4s ease; }
 .main-spinner { width: 40px; height: 40px; border: 4px solid rgba(37, 99, 235, 0.2); border-radius: 50%; border-top-color: var(--primary); animation: spin 1s ease-in-out infinite; margin-bottom: 15px; }
+.spinner { display: inline-block; width: 16px; height: 16px; border: 2px solid rgba(255, 255, 255, 0.25); border-radius: 50%; border-top-color: var(--primary); animation: spin 0.8s linear infinite; vertical-align: middle; }
 @keyframes spin { to { transform: rotate(360deg); } }
 
 /* Utility Classes for SVGs */
@@ -342,7 +343,7 @@ Loading Study Portal
 
 <div id="main-content">
     <header>
-        <h1 id="greeting-text">Welcome, </h1>
+        <h1 id="greeting-text">Welcome</h1>
         <p id="daily-quote" style="color: var(--secondary); font-style: italic; font-weight: 500; margin-top: 8px;">"Loading motivation..."</p>
     </header>
 
@@ -504,7 +505,7 @@ Loading Study Portal
 
                     <textarea id="quick-notepad" class="notepad-textarea" placeholder="Note down formulas, ideas, or quick reminders"></textarea>
                     
-                    <div id="note-stats" style="font-size: 0.8rem; color: #64748b; text-align: right; margin-top: 8px; font-weight: 500;">0 words | 0 character</div>
+                    <div id="note-stats" style="font-size: 0.8rem; color: #64748b; text-align: right; margin-top: 8px; font-weight: 500;">0 words | 0 characters</div>
                 </div>
 
                 <div class="flip-back">
@@ -788,12 +789,14 @@ function showCustomConfirm(message, title = "Confirm Action", isDanger = true) {
         if (isDanger) {
             titleEl.style.color = 'var(--error)';
             okBtn.className = 'btn-confirm-danger';
-            titleEl.innerHTML = `<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"></path><line x1="12" y1="9" x2="12" y2="13"></line><line x1="12" y1="17" x2="12.01" y2="17"></line></svg> ${title}`;
+            okBtn.style.background = '';
+            titleEl.innerHTML = `<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"></path><line x1="12" y1="9" x2="12" y2="13"></line><line x1="12" y1="17" x2="12.01" y2="17"></line></svg> ${escapeHTML(title)}`;
             okBtn.innerText = 'Yes, Delete';
         } else {
             titleEl.style.color = 'var(--primary)';
+            okBtn.className = 'btn-confirm-danger';
             okBtn.style.background = 'var(--primary)';
-            titleEl.innerHTML = `<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="8" x2="12" y2="12"></line><line x1="12" y1="16" x2="12.01" y2="16"></line></svg> ${title}`;
+            titleEl.innerHTML = `<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="8" x2="12" y2="12"></line><line x1="12" y1="16" x2="12.01" y2="16"></line></svg> ${escapeHTML(title)}`;
             okBtn.innerText = 'Confirm';
         }
 
@@ -818,7 +821,8 @@ function showCustomConfirm(message, title = "Confirm Action", isDanger = true) {
 let currentSessionId = localStorage.getItem('sessionId') || sessionStorage.getItem('sessionId');
 let activeSessionsArray = [];
 let isLoggingOut = false;
-let editingSessionId = null; 
+let editingSessionId = null;
+let sessionInitialized = false;
 
 // ==========================================
 // SESSION MANAGEMENT (LINKED DEVICES)
@@ -890,6 +894,7 @@ async function initSession() {
             sessions: firebase.firestore.FieldValue.arrayUnion(newSession)
         }, { merge: true });
     }
+    sessionInitialized = true;
 }
 
 function editDeviceName(sessionId) {
@@ -920,8 +925,16 @@ async function saveDeviceName(sessionId, deviceId) {
     renderLinkedDevices();
 
     try {
-        await db.collection('portalData').doc('activeSessions').update({
-            sessions: activeSessionsArray
+        const docRef = db.collection('portalData').doc('activeSessions');
+        await db.runTransaction(async (transaction) => {
+            const docSnap = await transaction.get(docRef);
+            if (!docSnap.exists) return;
+            const latestSessions = docSnap.data().sessions || [];
+            const idx = latestSessions.findIndex(s => s.id === sessionId);
+            if (idx > -1) {
+                latestSessions[idx] = { ...latestSessions[idx], name: newName };
+                transaction.update(docRef, { sessions: latestSessions });
+            }
         });
 
         const targetDeviceId = deviceId || getOrCreateDeviceId();
@@ -941,7 +954,7 @@ function listenToSessions() {
     db.collection('portalData').doc('activeSessions').onSnapshot((doc) => {
         if (doc.exists) {
             activeSessionsArray = doc.data().sessions || [];
-            if (currentSessionId && !isLoggingOut) {
+            if (sessionInitialized && currentSessionId && !isLoggingOut) {
                 const stillActive = activeSessionsArray.find(s => s.id === currentSessionId);
                 if (!stillActive) { handleLogout('remote'); }
             }
@@ -1027,12 +1040,17 @@ function renderLinkedDevices() {
              ? `<svg class="device-icon" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="2" width="14" height="20" rx="2" ry="2"></rect><line x1="12" y1="18" x2="12.01" y2="18"></line></svg>`
             : `<svg class="device-icon" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2" ry="2"></rect><line x1="8" y1="21" x2="16" y2="21"></line><line x1="12" y1="17" x2="12" y2="21"></line></svg>`;
 
+        const safeDeviceName = escapeHTML(session.name);
+        const safeSessionId = escapeHTML(session.id);
+        const safeDeviceId = escapeHTML(session.deviceId || '');
+        const safeTime = escapeHTML(session.time);
+
         let nameHtml = '';
         if (isEditing) {
             nameHtml = `
                 <div style="display: flex; align-items: center; gap: 6px; margin-bottom: 2px;">
-                    <input type="text" id="edit-name-${session.id}" value="${session.name}" style="padding: 4px 8px; border-radius: 6px; border: 1px solid var(--primary); background: var(--bg); color: var(--text); font-size: 0.9rem; outline: none; width: 140px; font-family: inherit;">
-                    <button class="device-edit-action-btn save" style="color: var(--success);" onclick="saveDeviceName('${session.id}', '${session.deviceId || ''}')" title="Save">
+                    <input type="text" id="edit-name-${safeSessionId}" value="${safeDeviceName}" style="padding: 4px 8px; border-radius: 6px; border: 1px solid var(--primary); background: var(--bg); color: var(--text); font-size: 0.9rem; outline: none; width: 140px; font-family: inherit;">
+                    <button class="device-edit-action-btn save" style="color: var(--success);" onclick="saveDeviceName('${safeSessionId}', '${safeDeviceId}')" title="Save">
                         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"></path><polyline points="17 21 17 13 7 13 7 21"></polyline><polyline points="7 3 7 8 15 8"></polyline></svg>
                     </button>
                     <button class="device-edit-action-btn cancel" style="color: var(--error);" onclick="cancelEditDeviceName()" title="Cancel">
@@ -1043,9 +1061,9 @@ function renderLinkedDevices() {
         } else {
             nameHtml = `
                 <div class="device-name">
-                    ${session.name} 
+                    ${safeDeviceName} 
                     ${isCurrent ? '<span class="device-current-badge">Current</span>' : ''}
-                    <button class="device-name-edit-btn" onclick="editDeviceName('${session.id}')" title="Rename Device">
+                    <button class="device-name-edit-btn" onclick="editDeviceName('${safeSessionId}')" title="Rename Device">
                         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"></path><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"></path></svg>
                     </button>
                 </div>
@@ -1057,10 +1075,10 @@ function renderLinkedDevices() {
                 ${iconSvg}
                 <div class="device-details">
                     ${nameHtml}
-                    <div class="device-time">Logged in: ${session.time}</div>
+                    <div class="device-time">Logged in: ${safeTime}</div>
                 </div>
             </div>
-            ${!isCurrent ? `<button class="device-logout-btn" onclick="removeSession('${session.id}')">Logout</button>` : ''}
+            ${!isCurrent ? `<button class="device-logout-btn" onclick="removeSession('${safeSessionId}')">Logout</button>` : ''}
         `;
         list.appendChild(div);
     });
@@ -1132,7 +1150,7 @@ async function loadGlanceData() {
         let currentStreak = 0; 
         let checkDate = new Date();
 
-        if (daysData[todayStr] && daysData[todayStr].total > 0 && daysData[todayStr].completed === 0) {
+        if (!daysData[todayStr] || (daysData[todayStr].total > 0 && daysData[todayStr].completed === 0)) {
             checkDate.setDate(checkDate.getDate() - 1);
         }
 
@@ -1143,14 +1161,12 @@ async function loadGlanceData() {
             const day = daysData[dateStr];
             
             if (day && day.isHoliday) {
-                break; 
-            } else if (day && day.total > 0) {
-                if (day.completed === 0) {
-                    break; 
-                } else {
-                    currentStreak++; 
-                    streakStartDate = new Date(checkDate); 
-                }
+                // Holiday pauses the streak without breaking or incrementing it
+            } else if (day && day.total > 0 && day.completed > 0) {
+                currentStreak++; 
+                streakStartDate = new Date(checkDate); 
+            } else {
+                break;
             }
             checkDate.setDate(checkDate.getDate() - 1);
         }
@@ -1164,19 +1180,23 @@ async function loadGlanceData() {
             const day = daysData[dStr];
             
             if (day && day.isHoliday) {
+                // Holiday pauses the streak without resetting it
+            } else if (day && day.total > 0 && day.completed > 0) {
+                tempStreak++;
+                if (tempStreak > maxStreak) { maxStreak = tempStreak; }
+            } else {
                 tempStreak = 0;
-            } else if (day && day.total > 0) {
-                if (day.completed === 0) {
-                    tempStreak = 0;
-                } else {
-                    tempStreak++;
-                    if (tempStreak > maxStreak) { maxStreak = tempStreak; }
-                }
             }
             iterDate.setDate(iterDate.getDate() + 1);
         }
         
         maxStreak = Math.max(maxStreak, currentStreak);
+
+        if (totalTasks > 0 && completedTasks === totalTasks && petData.lastWaterEarnedDate !== todayStr) {
+            petData.waterDrops = (petData.waterDrops || 0) + 1;
+            petData.lastWaterEarnedDate = todayStr;
+            savePetData();
+        }
 
         const streakContainer = document.getElementById('glance-streak-container');
         if (currentStreak >= 30) {
@@ -1529,11 +1549,11 @@ async function renderCalendar() {
         if (status) {
             if (status.isHoliday) {
                 dayDiv.classList.add("holiday-day");
-                tooltip.innerHTML = `<div class="tooltip-title holiday">🌴 Holiday</div><div class="tooltip-row"><span>Reason:</span> ${status.reason}</div><div class="tooltip-hint">Click to jump to this date</div>`;
+                tooltip.innerHTML = `<div class="tooltip-title holiday">🌴 Holiday</div><div class="tooltip-row"><span>Reason:</span> ${escapeHTML(status.reason)}</div><div class="tooltip-hint">Click to jump to this date</div>`;
             } else if (status.total > 0 && status.completed > 0) {
                 dayDiv.classList.add("completed-day");
-                const uniqueDone = status.doneTasks.length > 0 ? [...new Set(status.doneTasks)].join(', ') : 'None';
-                const uniqueMissed = status.missedTasks.length > 0 ? [...new Set(status.missedTasks)].join(', ') : 'None';
+                const uniqueDone = status.doneTasks.length > 0 ? escapeHTML([...new Set(status.doneTasks)].join(', ')) : 'None';
+                const uniqueMissed = status.missedTasks.length > 0 ? escapeHTML([...new Set(status.missedTasks)].join(', ')) : 'None';
                 
                 if (status.completed === status.total) {
                     tooltip.innerHTML = `<div class="tooltip-title success"><svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm-2 15l-5-5 1.41-1.41L10 14.17l7.59-7.59L19 8l-9 9z"/></svg> 100% Completed!</div><div class="tooltip-row"><span>Finished:</span> ${uniqueDone}</div><div class="tooltip-hint">Click to jump to this date</div>`;
@@ -1598,7 +1618,7 @@ async function renderCalendar() {
 // --- LIFE REMINDER LOGIC ---
 function openReminderModal(dateStr, existingNote) {
     activeReminderDate = dateStr;
-    const dateObj = new Date(dateStr);
+    const dateObj = parseLocalDate(dateStr);
     const displayDate = dateObj.toLocaleDateString('en-IN', { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' });
     
     document.getElementById('reminder-date-text').innerText = `For: ${displayDate}`;
@@ -1663,6 +1683,7 @@ const quickNotepad = document.getElementById('quick-notepad');
 const syncStatus = document.getElementById('sync-status');
 let noteSaveTimeout;
 let deletedNotesHistory = [];
+let hasUnsavedNoteChanges = false;
 
 const iconCloudCheck = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 16.2A5 5 0 0 0 18 7h-1.26a8 8 0 1 0-11.62 9"></path><polyline points="9 16 12 19 16 14"></polyline></svg> Saved`;
 const iconCloudSync = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 16.2A5 5 0 0 0 18 7h-1.26a8 8 0 1 0-11.62 9"></path><polyline points="8 14 12 18 16 14"></polyline><line x1="12" y1="18" x2="12" y2="10"></line></svg> Saving...`;
@@ -1672,7 +1693,9 @@ function updateNoteStats() {
     const text = quickNotepad.value;
     const character = text.length;
     const words = text.trim() === '' ? 0 : text.trim().split(/\s+/).length;
-    document.getElementById('note-stats').innerText = `${words} words | ${character} character`;
+    const wordLabel = words === 1 ? 'word' : 'words';
+    const charLabel = character === 1 ? 'character' : 'characters';
+    document.getElementById('note-stats').innerText = `${words} ${wordLabel} | ${character} ${charLabel}`;
 }
 
 function loadHistory() {
@@ -1698,7 +1721,7 @@ function loadNotepad() {
     db.collection('portalData').doc('quickNotes').onSnapshot((doc) => {
         const serverText = doc.exists ? (doc.data().content || '') : '';
         
-        if (quickNotepad.value !== serverText) {
+        if (!hasUnsavedNoteChanges && quickNotepad.value !== serverText) {
             const start = quickNotepad.selectionStart;
             const end = quickNotepad.selectionEnd;
             
@@ -1710,8 +1733,10 @@ function loadNotepad() {
             updateNoteStats();
         }
         
-        syncStatus.innerHTML = iconCloudCheck;
-        syncStatus.className = 'sync-status saved';
+        if (!hasUnsavedNoteChanges) {
+            syncStatus.innerHTML = iconCloudCheck;
+            syncStatus.className = 'sync-status saved';
+        }
     }, (error) => {
         console.error("Error syncing notes:", error);
         syncStatus.innerHTML = iconCloudError;
@@ -1722,17 +1747,21 @@ function loadNotepad() {
 }
 
 async function saveNotepadToFirebase() {
+    const valueToSave = quickNotepad.value;
     try {
         syncStatus.innerHTML = iconCloudSync;
         syncStatus.className = 'sync-status saving';
         
         await db.collection('portalData').doc('quickNotes').set({
-            content: quickNotepad.value,
+            content: valueToSave,
             lastUpdated: firebase.firestore.FieldValue.serverTimestamp()
         }, { merge: true });
         
-        syncStatus.innerHTML = iconCloudCheck;
-        syncStatus.className = 'sync-status saved';
+        if (quickNotepad.value === valueToSave) {
+            hasUnsavedNoteChanges = false;
+            syncStatus.innerHTML = iconCloudCheck;
+            syncStatus.className = 'sync-status saved';
+        }
     } catch (e) {
         console.error("Error saving notes:", e);
         syncStatus.innerHTML = iconCloudError;
@@ -1743,6 +1772,7 @@ async function saveNotepadToFirebase() {
 
 if (quickNotepad) {
     quickNotepad.addEventListener('input', () => {
+        hasUnsavedNoteChanges = true;
         updateNoteStats();
         
         syncStatus.innerHTML = `<span class="spinner" style="width:12px; height:12px; border-width: 2px; margin-right: 4px;"></span> Saving...`;
@@ -1792,13 +1822,19 @@ function performSearch() {
         quickNotepad.focus();
         quickNotepad.setSelectionRange(index, index + searchStr.length);
         lastSearchIndex = index + searchStr.length;
-    } else {
-        if (lastSearchIndex > 0) {
-            showToast("Reached the end. Starting from top.", "info");
-            lastSearchIndex = 0;
+    } else if (lastSearchIndex > 0) {
+        const firstIdx = lowerText.indexOf(lowerSearch, 0);
+        if (firstIdx !== -1) {
+            showToast("Reached the end. Wrapping to top.", "info");
+            quickNotepad.focus();
+            quickNotepad.setSelectionRange(firstIdx, firstIdx + searchStr.length);
+            lastSearchIndex = firstIdx + searchStr.length;
         } else {
             showToast("Text not found.", "info");
+            lastSearchIndex = 0;
         }
+    } else {
+        showToast("Text not found.", "info");
     }
 }
 
@@ -1957,6 +1993,8 @@ function calcBackspace() {
 }
 // Helper to convert decimals to fractions and standard surds (Only for Trig!)
 function formatExactResult(num, hasTrig) {
+    if (!Number.isFinite(num)) return "Error";
+    if (Math.abs(num) < 1e-10 || Object.is(num, -0)) return '0';
     if (Number.isInteger(num)) return num.toString();
     const sign = Math.sign(num);
     const absNum = Math.abs(num);
@@ -1974,12 +2012,15 @@ function formatExactResult(num, hasTrig) {
         // 2. Convert clean decimals to fractions (e.g., 0.5 -> 1/2)
         let h1 = 1, h2 = 0, k1 = 0, k2 = 1;
         let b = absNum;
+        let guard = 0;
         do {
             let a = Math.floor(b);
             let aux = h1; h1 = a * h1 + h2; h2 = aux;
             aux = k1; k1 = a * k1 + k2; k2 = aux;
-            b = 1 / (b - a);
-        } while (Math.abs(absNum - h1 / k1) > absNum * 1.0E-6);
+            const frac = b - a;
+            if (frac < 1e-12) break;
+            b = 1 / frac;
+        } while (Math.abs(absNum - h1 / k1) > absNum * 1.0E-6 && ++guard < 50);
 
         // If it is a clean fraction (denominator 100 or less), display it
         if (k1 <= 100 && k1 > 1) {
@@ -1993,9 +2034,9 @@ function formatExactResult(num, hasTrig) {
 function calculateResult() {
     if (!calcExpression) return;
     try {
-        let expr = calcExpression;
+        let expr = calcExpression.trim();
         
-        // NEW: Check if the expression contains trig functions
+        // Check if the expression contains trig functions
         const hasTrig = /(sin|cos|tan)/.test(expr);
 
         // 1. Auto-close any missing parentheses
@@ -2006,38 +2047,54 @@ function calculateResult() {
             closeParen++;
         }
 
-        // 2. Add implicit multiplication (e.g., "2sin(" becomes "2*sin(", "5(" becomes "5*(")
+        // 2. Handle implicit multiplication (e.g., "2sin(", "5(", "(2+3)(4+5)", "sin(30)cos(60)")
         expr = expr.replace(/(\d)(sin|cos|tan|√|∛|\()/g, '$1*$2');
-        expr = expr.replace(/\)(\d)/g, ')*$1');
+        expr = expr.replace(/\)(\d|sin|cos|tan|√|∛|\()/g, ')*$1');
 
-        // 3. Map visual operators to code logic
+        // 3. Map visual operators to code logic (also handles bare √3 / ∛8 from chained trig results)
         let safeExpr = expr
             .replace(/×/g, '*')
             .replace(/÷/g, '/')
-            .replace(/%/g, '/100')
+            .replace(/(\d+(?:\.\d+)?)%(?=\d)/g, '($1/100)*')
+            .replace(/(\d+(?:\.\d+)?)%/g, '($1/100)')
+            .replace(/\)%(?=\d)/g, ')/100*')
+            .replace(/\)%/g, ')/100')
             .replace(/\^/g, '**')
             .replace(/√\(/g, 'sqrt(')
-            .replace(/∛\(/g, 'cbrt(');
+            .replace(/∛\(/g, 'cbrt(')
+            .replace(/√(\d+(?:\.\d+)?)/g, 'sqrt($1)')
+            .replace(/∛(\d+(?:\.\d+)?)/g, 'cbrt($1)');
+
+        // Strict allowlist check before evaluating
+        const stripped = safeExpr.replace(/\b(sin|cos|tan|sqrt|cbrt)\b/g, '');
+        if (!/^[0-9+\-*/().,\s]+$/.test(stripped)) {
+            throw new Error("Invalid Expression");
+        }
         
         // 4. Create a custom Math Environment (Converts Trigo to Degrees!)
         const mathEnv = `
-            const sin = (d) => Math.sin(d * Math.PI / 180);
+            const sin = (d) => {
+                const res = Math.sin(d * Math.PI / 180);
+                return Math.abs(res) < 1e-10 ? 0 : res;
+            };
             const cos = (d) => {
-                let res = Math.cos(d * Math.PI / 180);
-                return Math.abs(res) < 1e-10 ? 0 : res; // Fix for cos(90) floating point issue
+                const res = Math.cos(d * Math.PI / 180);
+                return Math.abs(res) < 1e-10 ? 0 : res;
             };
             const tan = (d) => {
-                if (d % 180 === 90) return "Error"; // tan(90) is undefined
-                return Math.tan(d * Math.PI / 180);
+                const norm = ((d % 180) + 180) % 180;
+                if (Math.abs(norm - 90) < 1e-9) return NaN; // tan(90° + 180k°) is undefined
+                const res = Math.tan(d * Math.PI / 180);
+                return Math.abs(res) < 1e-10 ? 0 : res;
             };
             const sqrt = Math.sqrt;
             const cbrt = Math.cbrt;
-            return ${safeExpr};
+            return (${safeExpr});
         `;
         
         let result = new Function(mathEnv)(); 
         
-        if (result === "Error" || isNaN(result)) throw new Error("Invalid Math");
+        if (typeof result !== 'number' || !Number.isFinite(result)) throw new Error("Invalid Math");
 
         // Format to Exact Fraction/Surd ONLY if hasTrig is true
         let exactResult = formatExactResult(result, hasTrig);
@@ -2059,11 +2116,22 @@ function calculateResult() {
 
 function showCalcHistoryModal() {
     const list = document.getElementById('calc-history-modal-list');
+    list.innerHTML = '';
     if (calcHistArray.length) {
-        list.innerHTML = calcHistArray.map(item => {
-            const answer = item.split(' = ')[1];
-            return `<div class="calc-history-item" style="padding: 10px; background: var(--bg); border-radius: 8px; border: 1px solid var(--border); cursor: pointer;" onclick="calcExpression='${answer}'; updateCalcDisplay(); document.getElementById('calc-history-modal').style.display='none';">${item}</div>`;
-        }).join('');
+        calcHistArray.forEach(item => {
+            const parts = String(item).split(' = ');
+            const answer = parts.length > 1 ? parts[parts.length - 1] : '';
+            const div = document.createElement('div');
+            div.className = 'calc-history-item';
+            div.style.cssText = 'padding: 10px; background: var(--bg); border-radius: 8px; border: 1px solid var(--border); cursor: pointer;';
+            div.textContent = item;
+            div.addEventListener('click', () => {
+                calcExpression = answer;
+                updateCalcDisplay();
+                document.getElementById('calc-history-modal').style.display = 'none';
+            });
+            list.appendChild(div);
+        });
     } else {
         list.innerHTML = '<div style="color: #94a3b8; font-style: italic; text-align: center;">No history</div>';
     }
@@ -2085,12 +2153,12 @@ document.addEventListener('keydown', function(e) {
     if (!notepadInner || !notepadInner.classList.contains('flipped')) return;
 
     // Define keys we want to capture
-    const validKeys = ['0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '.', '+', '-', '*', '/', 'Enter', '=', 'Backspace', 'Escape'];
+    const validKeys = ['0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '.', '+', '-', '*', '/', '(', ')', '^', '%', 'Enter', '=', 'Backspace', 'Escape'];
 
     if (validKeys.includes(e.key)) {
         e.preventDefault(); // Prevents browser shortcuts
 
-        if ((e.key >= '0' && e.key <= '9') || e.key === '.') {
+        if ((e.key >= '0' && e.key <= '9') || e.key === '.' || e.key === '(' || e.key === ')' || e.key === '^' || e.key === '%') {
             calcInput(e.key);
         } else if (['+', '-', '*', '/'].includes(e.key)) {
             // Map the * and / to the visually prettier × and ÷
@@ -2133,6 +2201,9 @@ document.getElementById('export-pdf-btn')?.addEventListener('click', () => {
   const content = getNoteContent();
   if (!content.trim()) return showToast('Nothing to export!', 'error');
   const win = window.open('', '_blank');
+  if (!win) {
+    return showToast('Popup blocked! Please allow popups to export PDF.', 'error');
+  }
   win.document.write(`<!DOCTYPE html><html><head><title>Notes</title>
   <style>body{font-family:'Segoe UI',sans-serif;padding:40px;max-width:700px;margin:auto;line-height:1.7}
   h2{color:#60a5fa}pre{white-space:pre-wrap;background:#f8fafc;padding:20px;border-radius:8px;border:1px solid #e2e8f0}
@@ -2298,7 +2369,8 @@ initCountdown();
 let petData = JSON.parse(localStorage.getItem('studyPetData')) || {
     waterDrops: 0,
     health: 100,
-    lastUpdateDate: getLocalISOString(new Date())
+    lastUpdateDate: getLocalISOString(new Date()),
+    lastWaterEarnedDate: null
 };
 
 // Define your exact progression curve
@@ -2423,7 +2495,7 @@ const autoCorrectMap = {
 
 function enableGlobalSpellcheck(root = document) {
     root.querySelectorAll('textarea, input[type="text"], input:not([type])').forEach(el => {
-        if (el.id === 'pin-input') return;
+        if (el.id === 'pin-input' || el.id === 'search-input' || el.id === 'cd-name-input' || el.id.startsWith('edit-name-')) return;
         el.setAttribute('spellcheck', 'true');
         el.setAttribute('autocorrect', 'on');
         el.setAttribute('autocapitalize', 'sentences');
@@ -2439,7 +2511,7 @@ new MutationObserver(() => enableGlobalSpellcheck()).observe(document.body, {
 document.addEventListener('keydown', (e) => {
     const el = e.target;
     if (!el || (el.tagName !== 'TEXTAREA' && !(el.tagName === 'INPUT' && (el.type === 'text' || !el.type)))) return;
-    if (el.id === 'pin-input') return;
+    if (el.id === 'pin-input' || el.id === 'search-input' || el.id === 'cd-name-input' || el.id.startsWith('edit-name-')) return;
 
     if (e.key === ' ' || e.key === 'Enter') {
         const pos = el.selectionStart;
@@ -2450,9 +2522,12 @@ document.addEventListener('keydown', (e) => {
             const word = match[1];
             const replacement = autoCorrectMap[word.toLowerCase()];
             if (replacement) {
-                const fixed = word[0] === word[0].toUpperCase()
-                    ? replacement[0].toUpperCase() + replacement.slice(1)
-                    : replacement;
+                let fixed = replacement;
+                if (word.length > 1 && word === word.toUpperCase()) {
+                    fixed = replacement.toUpperCase();
+                } else if (word[0] === word[0].toUpperCase()) {
+                    fixed = replacement[0].toUpperCase() + replacement.slice(1);
+                }
                 const start = pos - word.length;
                 el.setRangeText(fixed, start, pos, 'end');
                 el.dispatchEvent(new Event('input', { bubbles: true }));

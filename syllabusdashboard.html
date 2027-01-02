@@ -414,7 +414,7 @@ async function loadSyllabusData() {
                     const existingTopics = syllabusData[subject].map(item => item.topic);
                     defaultData[subject].forEach(defaultItem => {
                         if (!existingTopics.includes(defaultItem.topic)) {
-                            syllabusData[subject].push(defaultItem);
+                            syllabusData[subject].push({ ...defaultItem });
                         }
                     });
                     
@@ -512,7 +512,7 @@ function renderTables() {
             let dateClass = "date-badge";
             
             if (item.lastRevised) {
-                const revDate = new Date(item.lastRevised);
+                const revDate = parseLocalDate(item.lastRevised);
                 const year = revDate.getFullYear();
                 const month = String(revDate.getMonth() + 1).padStart(2, '0');
                 const day = String(revDate.getDate()).padStart(2, '0');
@@ -591,15 +591,18 @@ function updateData(subject, itemId, field, value) {
     const index = syllabusData[subject].findIndex(i => i.id === itemId);
     if (index === -1) return;
 
+    const prevItem = { ...syllabusData[subject][index] };
+
     if (field === 'revision') {
-        const newRev = parseInt(value) || 0;
+        const parsedRev = parseInt(value, 10);
+        const newRev = Number.isNaN(parsedRev) ? 0 : Math.max(0, Math.min(99, parsedRev));
         if (newRev > syllabusData[subject][index].revision) {
             syllabusData[subject][index].lastRevised = new Date().toISOString();
         }
         syllabusData[subject][index][field] = newRev;
         renderTables(); 
     } else if (field === 'lastRevised') {
-        syllabusData[subject][index].lastRevised = value ? new Date(value).toISOString() : null;
+        syllabusData[subject][index].lastRevised = value ? parseLocalDate(value).toISOString() : null;
         renderTables();
     } else {
         syllabusData[subject][index][field] = value;
@@ -610,16 +613,21 @@ function updateData(subject, itemId, field, value) {
         }
     }
     
-    syllabusRef.set(syllabusData).then(() => {
+    syllabusRef.update({
+        [subject]: syllabusData[subject],
+        history: syllabusData.history || []
+    }).then(() => {
         setTimeout(() => {
             syncIndicator.classList.remove('syncing');
             syncIndicator.innerHTML = '<span class="sync-dot"></span> Saved to Cloud';
         }, 500);
     }).catch(err => {
         console.error("Error saving to Firebase:", err);
+        syllabusData[subject][index] = prevItem;
+        renderTables();
         syncIndicator.classList.remove('syncing');
         syncIndicator.innerHTML = '<span class="sync-dot" style="background:var(--error);"></span> Sync Failed';
-        alert("Failed to sync progress to database. Check your connection.");
+        alert("Failed to sync progress to database. Changes were reverted.");
     });
 }
 
@@ -704,16 +712,27 @@ function updateAnalytics() {
 function updateHistoryData(currentPercent) {
     if (!syllabusData.history) syllabusData.history = [];
     
-    const today = new Date().toLocaleDateString('en-CA'); 
+    const today = getLocalISOString(new Date());
     const lastIndex = syllabusData.history.length - 1;
+    let changed = false;
 
     if (lastIndex >= 0 && syllabusData.history[lastIndex].date === today) {
-        syllabusData.history[lastIndex].percent = currentPercent;
+        if (syllabusData.history[lastIndex].percent !== currentPercent) {
+            syllabusData.history[lastIndex].percent = currentPercent;
+            changed = true;
+        }
     } else {
         syllabusData.history.push({ date: today, percent: currentPercent });
         if (syllabusData.history.length > 30) {
             syllabusData.history.shift();
         }
+        changed = true;
+    }
+
+    if (changed) {
+        syllabusRef.update({ history: syllabusData.history }).catch(err => {
+            console.warn("Could not persist history snapshot:", err);
+        });
     }
     
     updateHistoryChart();
@@ -727,7 +746,7 @@ function updateHistoryChart() {
 
     const ctx = historyCanvas.getContext('2d');
     const labels = syllabusData.history.map(item => {
-        const d = new Date(item.date);
+        const d = parseLocalDate(item.date);
         return d.toLocaleDateString('en-GB', { day: '2-digit', month: 'short' });
     });
     const data = syllabusData.history.map(item => item.percent);
@@ -840,32 +859,40 @@ function updateRadarChart(stats) {
 }
 
 // --- TAB SWITCHING ---
-function switchTab(tabId) {
+let _tabCloseTimer = null;
+
+function switchTab(tabId, forceOpen = false) {
     const targetContent = document.getElementById(tabId);
     if (!targetContent) return; // Fail-safe added
 
     const filterBar = document.getElementById('main-filter-bar');
 
-    // 1. Check if clicked subject is already open -> Animate closing
-    if (targetContent.classList.contains('active')) {
+    if (_tabCloseTimer) {
+        clearTimeout(_tabCloseTimer);
+        _tabCloseTimer = null;
+    }
+
+    // 1. Check if clicked subject is already open -> Animate closing (unless forceOpen)
+    if (targetContent.classList.contains('active') && !forceOpen) {
         targetContent.classList.add('closing');
         if (filterBar) {
             filterBar.classList.add('closing');
         }
         
         // Wait 280ms for the animation to finish before hiding
-        setTimeout(() => {
+        _tabCloseTimer = setTimeout(() => {
             targetContent.classList.remove('active', 'closing');
             if (filterBar) {
                 filterBar.style.display = 'none';
                 filterBar.classList.remove('active-filter', 'closing');
             }
+            _tabCloseTimer = null;
         }, 280); 
         
         return; 
     }
 
-    // 2. If it's a different subject -> Open it cleanly
+    // 2. If it's a different subject (or forceOpen) -> Open it cleanly
     document.querySelectorAll('.subject-content').forEach(el => {
         el.classList.remove('active', 'closing');
     });
@@ -889,8 +916,8 @@ function handleBadgeClick(event, subject, filterType) {
     // 1. Stop the card's main click event from firing simultaneously
     event.stopPropagation();
     
-    // 2. Open the correct subject tab
-    switchTab(subject);
+    // 2. Open the correct subject tab (keep open if already active)
+    switchTab(subject, true);
     
     // 3. Apply the corresponding filter (this automatically calls renderTables)
     setFilter(filterType);

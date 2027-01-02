@@ -55,6 +55,25 @@ function getLocalISOString(date) {
     return (new Date(date - offset)).toISOString().split('T')[0];
 }
 
+function parseLocalDate(dateStr) {
+    if (!dateStr) return new Date(NaN);
+    if (typeof dateStr === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(dateStr)) {
+        const [y, m, d] = dateStr.split('-').map(Number);
+        return new Date(y, m - 1, d);
+    }
+    return new Date(dateStr);
+}
+
+function escapeHTML(str) {
+    if (str === null || str === undefined) return '';
+    return String(str)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+}
+
 function hideLoading(delay = 400) {
     const overlay = document.getElementById('loading-overlay');
     if (overlay) {
@@ -138,11 +157,18 @@ document.addEventListener('click', function (event) {
 
 function parseMarkdown(text) {
     if (!text) return '';
-    let html = text.replace(/\n/g, '<br>');
-    html = html.replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>');
-    html = html.replace(/\*(.*?)\*/g, '<em>$1</em>');
-    html = html.replace(/__(.*?)__/g, '<u>$1</u>');
-    html = html.replace(/==(.*?)==/g, '<mark>$1</mark>');
+    let html = escapeHTML(text);
+    const mathBlocks = [];
+    html = html.replace(/(\$\$[\s\S]*?\$\$|\\\[[\s\S]*?\\\]|\\\([\s\S]*?\\\))/g, (match) => {
+        const idx = mathBlocks.push(match) - 1;
+        return `\u0000MATH${idx}\u0000`;
+    });
+    html = html.replace(/\n/g, '<br>');
+    html = html.replace(/\*\*([^\s*](?:[\s\S]*?[^\s*])?)\*\*/g, '<strong>$1</strong>');
+    html = html.replace(/\*([^\s*](?:[^*]*[^\s*])?)\*/g, '<em>$1</em>');
+    html = html.replace(/__([^\s_](?:[\s\S]*?[^\s_])?)__/g, '<u>$1</u>');
+    html = html.replace(/==([^\s=](?:[\s\S]*?[^\s=])?)==/g, '<mark>$1</mark>');
+    html = html.replace(/\u0000MATH(\d+)\u0000/g, (_, idx) => mathBlocks[Number(idx)]);
     return html;
 }
 
@@ -150,6 +176,13 @@ function initDoubtsPortal(config) {
     _doubtsConfig = config;
     window.onload = function () {
         renderChapterGrid({});
+        if (!db) {
+            const grid = document.getElementById('chapter-grid');
+            if (grid) {
+                grid.innerHTML = '<p style="text-align:center; color:var(--error); grid-column:1/-1;">Database connection unavailable. Please refresh.</p>';
+            }
+            return;
+        }
         db.collection(_doubtsConfig.collection).onSnapshot((snapshot) => {
             const counts = {};
             const tagCounts = {};
@@ -174,6 +207,12 @@ function initDoubtsPortal(config) {
             renderChapterGrid(counts);
             renderErrorChart(tagCounts);
             handleGlobalSearch();
+        }, (error) => {
+            console.error("Error loading doubts:", error);
+            const grid = document.getElementById('chapter-grid');
+            if (grid) {
+                grid.innerHTML = '<p style="text-align:center; color:var(--error); grid-column:1/-1;">Failed to load doubts. Please check your connection and permissions.</p>';
+            }
         });
     };
 }
@@ -196,7 +235,7 @@ function renderChapterGrid(countsMap) {
         const card = document.createElement('div');
         card.className = `chapter-card ${heatClass}`;
         card.onclick = () => showModeSelection(chapter);
-        card.innerHTML = `<h3>${chapter}</h3> ${badgeHTML}`;
+        card.innerHTML = `<h3>${escapeHTML(chapter)}</h3> ${badgeHTML}`;
 
         grid.appendChild(card);
     });
@@ -210,8 +249,11 @@ function renderErrorChart(tagCounts) {
     const data = _doubtsConfig.tags.map(t => tagCounts[t.key]);
     const bgColors = ['#fca5a5', '#a5b4fc', '#fde047', '#d8b4fe', '#fdba74'];
 
+    const textColor = (document.body && getComputedStyle(document.body).getPropertyValue('--text').trim()) || '#f8fafc';
+
     if (_errorChartInstance) {
         _errorChartInstance.data.datasets[0].data = data;
+        _errorChartInstance.options.plugins.legend.labels.color = textColor;
         _errorChartInstance.update();
     } else {
         _errorChartInstance = new Chart(ctx, {
@@ -229,7 +271,7 @@ function renderErrorChart(tagCounts) {
                 responsive: true,
                 maintainAspectRatio: false,
                 plugins: {
-                    legend: { position: 'right', labels: { color: 'var(--text)', font: { family: "'Segoe UI', sans-serif" } } }
+                    legend: { position: 'right', labels: { color: textColor, font: { family: "'Segoe UI', sans-serif" } } }
                 }
             }
         });
@@ -238,26 +280,30 @@ function renderErrorChart(tagCounts) {
 
 function getContextBadgeHTML(chapter, topic, subtopic) {
     if (!topic && !subtopic) return "";
-    let text = `📖 ${topic || 'No Topic'}`;
-    if (subtopic) text += ` › ${subtopic}`;
+    let text = `📖 ${escapeHTML(topic || 'No Topic')}`;
+    if (subtopic) text += ` › ${escapeHTML(subtopic)}`;
     return `<span class="tag-badge context-badge">${text}</span>`;
 }
 
 function getStatusBadgeHTML(status) {
     if (!status) return "";
+    const safeStatus = escapeHTML(status);
     let icon = status === 'Unattempted'
         ? `<svg viewBox="0 0 24 24" width="14" height="14"><path d="M11.99 2C6.47 2 2 6.48 2 12s4.47 10 9.99 10C17.52 22 22 17.52 22 12S17.52 2 11.99 2zM12 20c-4.42 0-8-3.58-8-8s3.58-8 8-8 8 3.58 8 8-3.58 8-8 8zm.5-13H11v6l5.25 3.15.75-1.23-4.5-2.67z"/></svg>`
         : `<svg viewBox="0 0 24 24" width="14" height="14"><path d="M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>`;
 
-    return `<span class="tag-badge status-${status}">${icon} ${status}</span>`;
+    return `<span class="tag-badge status-${safeStatus}">${icon} ${safeStatus}</span>`;
 }
 
 function _buildFileHTML(item) {
     if (!item.fileData) return "";
     if (item.fileType && item.fileType.includes("image")) {
-        return `<img src="${item.fileData}" class="attachment-preview">`;
+        if (typeof item.fileData === 'string' && item.fileData.startsWith('data:image/')) {
+            return `<img src="${escapeHTML(item.fileData)}" class="attachment-preview">`;
+        }
+        return "";
     }
-    return `<button onclick="viewPDF('${item.id}')" class="pdf-badge" style="background: var(--primary); border: none; cursor: pointer; font-family: inherit;"><svg viewBox="0 0 24 24" width="18" height="18"><path d="M12 4.5C7 4.5 2.73 7.61 1 12c1.73 4.39 6 7.5 11 7.5s9.27-3.11 11-7.5c-1.73-4.39-6-7.5-11-7.5zM12 17c-2.76 0-5-2.24-5-5s2.24-5 5-5 5 2.24 5 5-2.24 5 5zm0-8c-1.66 0-3 1.34-3 3s1.34 3 3 3 3-1.34 3-3-1.34-3-3-3z"/></svg> View PDF</button>`;
+    return `<button onclick="viewPDF('${escapeHTML(item.id)}')" class="pdf-badge" style="background: var(--primary); border: none; cursor: pointer; font-family: inherit;"><svg viewBox="0 0 24 24" width="18" height="18"><path d="M12 4.5C7 4.5 2.73 7.61 1 12c1.73 4.39 6 7.5 11 7.5s9.27-3.11 11-7.5c-1.73-4.39-6-7.5-11-7.5zM12 17c-2.76 0-5-2.24-5-5s2.24-5 5-5 5 2.24 5 5-2.24 5-5 5zm0-8c-1.66 0-3 1.34-3 3s1.34 3 3 3 3-1.34 3-3-1.34-3-3-3z"/></svg> View PDF</button>`;
 }
 
 function handleGlobalSearch() {
@@ -309,9 +355,9 @@ function handleGlobalSearch() {
             extraBadges = `${contextHTML} ${modeHTML}`;
         } else {
             const classBadge = _doubtsConfig.hasStudentClass && item.studentClass
-                ? `<span class="tag-badge" style="background:var(--border); color:var(--text); margin-left: 10px;">Class: ${item.studentClass}</span>`
+                ? `<span class="tag-badge" style="background:var(--border); color:var(--text); margin-left: 10px;">Class: ${escapeHTML(item.studentClass)}</span>`
                 : '';
-            const contextBadge = `<span class="tag-badge" style="background:var(--border); color:var(--text); margin-left: 10px;">${item.chapter} (${item.mode === 'mock' ? 'Mock Test' : 'Practice'})</span>`;
+            const contextBadge = `<span class="tag-badge" style="background:var(--border); color:var(--text); margin-left: 10px;">${escapeHTML(item.chapter)} (${item.mode === 'mock' ? 'Mock Test' : 'Practice'})</span>`;
             extraBadges = `${classBadge} ${contextBadge}`;
         }
 
@@ -343,13 +389,19 @@ function hideAllViews() {
     document.getElementById('mode-view').style.display = 'none';
     document.getElementById('question-view').style.display = 'none';
     _isFlashcardMode = false;
-    document.getElementById('toggle-flashcard-btn').innerHTML = `<svg viewBox="0 0 24 24" width="18" height="18"><path d="M4 6h16v12H4z" fill="none" stroke="currentColor" stroke-width="2"/><path d="M4 10h16" stroke="currentColor" stroke-width="2"/></svg> Flashcards`;
+    _fcIndex = 0;
+    const fcBtn = document.getElementById('toggle-flashcard-btn');
+    if (fcBtn) {
+        fcBtn.innerHTML = `<svg viewBox="0 0 24 24" width="18" height="18"><path d="M4 6h16v12H4z" fill="none" stroke="currentColor" stroke-width="2"/><path d="M4 10h16" stroke="currentColor" stroke-width="2"/></svg> Flashcards`;
+        fcBtn.style.background = "transparent";
+        fcBtn.style.color = "var(--primary)";
+    }
 }
 
 function showChapters() {
     hideAllViews();
     document.getElementById('chapter-view').style.display = 'block';
-    if (_listUnsubscribe) _listUnsubscribe();
+    if (_listUnsubscribe) { _listUnsubscribe(); _listUnsubscribe = null; }
     window.scrollTo(0, 0);
 }
 
@@ -358,12 +410,13 @@ function showModeSelection(chapterName) {
     hideAllViews();
     document.getElementById('mode-view').style.display = 'block';
     document.getElementById('mode-chapter-title').innerText = chapterName;
-    if (_listUnsubscribe) _listUnsubscribe();
+    if (_listUnsubscribe) { _listUnsubscribe(); _listUnsubscribe = null; }
     window.scrollTo(0, 0);
 }
 
 function openQuestionsList(mode) {
     _currentMode = mode;
+    if (_listUnsubscribe) { _listUnsubscribe(); _listUnsubscribe = null; }
     hideAllViews();
     document.getElementById('question-view').style.display = 'block';
     document.getElementById('questions-container').style.display = 'block';
@@ -373,6 +426,10 @@ function openQuestionsList(mode) {
     document.getElementById('current-chapter-title').innerText = `${currentActiveChapter} - ${modeTitle}`;
 
     const container = document.getElementById('questions-container');
+    if (!db) {
+        container.innerHTML = '<p style="text-align:center; color:var(--error);">Database connection unavailable.</p>';
+        return;
+    }
     container.innerHTML = '<p style="text-align:center; opacity:0.6;"><span class="spinner" style="border-top-color: var(--primary);"></span> Loading doubts...</p>';
 
     _listUnsubscribe = db.collection(_doubtsConfig.collection)
@@ -415,9 +472,9 @@ function getTagHTML(tag) {
     tagsArray.forEach(t => {
         if (!t) return;
         const idx = _doubtsConfig.tags.findIndex(item => item.key === t);
-        const label = idx !== -1 ? _doubtsConfig.tags[idx].badgeLabel : t;
+        const label = idx !== -1 ? _doubtsConfig.tags[idx].badgeLabel : escapeHTML(t);
         const icon = idx !== -1 ? (_tagIcons[idx] || "") : "";
-        htmlStr += `<span class="tag-badge tag-${t}">${icon} ${label}</span>`;
+        htmlStr += `<span class="tag-badge tag-${escapeHTML(t)}">${icon} ${label}</span>`;
     });
 
     return _doubtsConfig.hasTopicSubtopic ? htmlStr : (htmlStr + (htmlStr ? ` ` : ""));
@@ -448,7 +505,7 @@ function renderQuestions() {
             badgeRowHTML = `<div style="display:flex; align-items:center; flex-wrap:wrap; margin-bottom: 5px;">${tagHTML} ${statusHTML} ${contextHTML}</div>`;
         } else {
             const classBadge = _doubtsConfig.hasStudentClass && item.studentClass
-                ? `<span class="tag-badge" style="background:var(--border); color:var(--text); margin-left: 5px;">Class: ${item.studentClass}</span>`
+                ? `<span class="tag-badge" style="background:var(--border); color:var(--text); margin-left: 5px;">Class: ${escapeHTML(item.studentClass)}</span>`
                 : '';
             badgeRowHTML = `<div style="margin-bottom: 5px;">${tagHTML} ${statusHTML} ${classBadge}</div>`;
         }
@@ -533,7 +590,7 @@ function renderFlashcard() {
         headerRowHTML = `<div style="display:flex; align-items:center; flex-wrap:wrap; margin-bottom: 20px; justify-content:center;">${tagHTML} ${statusHTML} ${contextHTML}</div>`;
     } else {
         const classBadge = _doubtsConfig.hasStudentClass && item.studentClass
-            ? `<span class="tag-badge" style="background:var(--border); color:var(--text); margin-left: 5px;">Class: ${item.studentClass}</span>`
+            ? `<span class="tag-badge" style="background:var(--border); color:var(--text); margin-left: 5px;">Class: ${escapeHTML(item.studentClass)}</span>`
             : '';
         headerRowHTML = `<div style="margin-bottom: 15px;">${tagHTML} ${statusHTML} ${classBadge}</div>`;
     }
@@ -543,7 +600,7 @@ function renderFlashcard() {
         <div class="fc-question">${qTextHTML}</div>
         
         <button class="fc-reveal-btn btn-icon" onclick="revealFlashcard()">
-            <svg viewBox="0 0 24 24" width="20" height="20"><path d="M12 4.5C7 4.5 2.73 7.61 1 12c1.73 4.39 6 7.5 11 7.5s9.27-3.11 11-7.5c-1.73-4.39-6-7.5-11-7.5zM12 17c-2.76 0-5-2.24-5-5s2.24-5 5-5 5 2.24 5 5-2.24 5 5zm0-8c-1.66 0-3 1.34-3 3s1.34 3 3 3 3-1.34 3-3-1.34-3-3-3z"/></svg>
+            <svg viewBox="0 0 24 24" width="20" height="20"><path d="M12 4.5C7 4.5 2.73 7.61 1 12c1.73 4.39 6 7.5 11 7.5s9.27-3.11 11-7.5c-1.73-4.39-6-7.5-11-7.5zM12 17c-2.76 0-5-2.24-5-5s2.24-5 5-5 5 2.24 5 5-2.24 5-5 5zm0-8c-1.66 0-3 1.34-3 3s1.34 3 3 3 3-1.34 3-3-1.34-3-3-3z"/></svg>
             Reveal Answer
         </button>
         
@@ -637,18 +694,14 @@ function editQuestion(id) {
     }
 
     const saveBtn = document.getElementById('save-btn');
-    saveBtn.innerHTML = `<svg viewBox="0 0 24 24" width="18" height="18"><path d="M17 3H5c-1.11 0-2 .9-2 2v14c0 1.1.89 2 2 2h14c1.1 0 2-.9 2-2V7l-4-4zm-5 16c-1.66 0-3-1.34-3-3s1.34-3 3-3 3 1.34 3-3-1.34-3-3-3zm3-10H5V5h10v4z"/></svg> Update`;
+    saveBtn.innerHTML = `<svg viewBox="0 0 24 24" width="18" height="18"><path d="M17 3H5c-1.11 0-2 .9-2 2v14c0 1.1.89 2 2 2h14c1.1 0 2-.9 2-2V7l-4-4zm-5 16c-1.66 0-3-1.34-3-3s1.34-3 3-3 3 1.34 3 3-1.34 3-3 3zm3-10H5V5h10v4z"/></svg> Update`;
     document.getElementById('add-modal').style.display = 'flex';
 }
 
 function openModal() {
     _editingId = null;
+    clearForm();
     document.getElementById('modal-title').innerText = "Add New Doubt";
-
-    if (_doubtsConfig.hasTopicSubtopic) {
-        document.getElementById('q-topic').value = '';
-        document.getElementById('q-subtopic').value = '';
-    }
 
     _removeExistingFile = false;
     document.getElementById('file-edit-hint').style.display = 'none';
@@ -714,7 +767,10 @@ async function saveQuestion() {
     const s = document.getElementById('s-text').value.trim();
     const saveBtn = document.getElementById('save-btn');
 
-    if (!q && !fileInput.files.length && !_editingId) {
+    const existingItem = _editingId ? _activeQuestionsArray.find(item => item.id === _editingId) : null;
+    const willHaveExistingFile = Boolean(existingItem && existingItem.fileData && !_removeExistingFile);
+
+    if (!q && !fileInput.files.length && !willHaveExistingFile) {
         qInput.classList.add('input-error');
         fileInput.classList.add('input-error');
 
@@ -748,17 +804,22 @@ async function saveQuestion() {
             };
 
             try {
+                if (typeof window.imageCompression !== 'function') {
+                    throw new Error('Image compression library failed to load.');
+                }
                 document.getElementById('upload-progress-container').style.display = 'block';
                 document.getElementById('upload-progress-bar').style.width = '30%';
                 file = await window.imageCompression(file, options);
             } catch (error) {
                 console.error("Compression failed:", error);
                 alert("Could not process the image. Please try another one.");
+                document.getElementById('upload-progress-container').style.display = 'none';
+                document.getElementById('upload-progress-bar').style.width = '0%';
                 resetButtons();
                 return;
             }
-        } else if (file.size > 2000000) {
-            alert("PDF is too large! Please keep it under 2MB.");
+        } else if (file.size > 700000) {
+            alert("PDF is too large! Because files are stored in Firestore (1 MB document limit with base64 overhead), please keep PDFs under 700 KB.");
             resetButtons();
             return;
         }
@@ -774,6 +835,14 @@ async function saveQuestion() {
                     : Math.round((e.loaded / e.total) * 100);
                 progressBar.style.width = percent + '%';
             }
+        };
+
+        reader.onerror = () => {
+            console.error("FileReader error:", reader.error);
+            alert("Could not read the selected file. Please try again.");
+            document.getElementById('upload-progress-container').style.display = 'none';
+            progressBar.style.width = '0%';
+            resetButtons();
         };
 
         reader.onload = (e) => {
@@ -792,10 +861,18 @@ async function saveQuestion() {
 }
 
 function processToDatabase(payload) {
+    const handleSaveError = (action, err) => {
+        console.error(`${action} failed:`, err);
+        document.getElementById('upload-progress-container').style.display = 'none';
+        document.getElementById('upload-progress-bar').style.width = '0%';
+        alert(`${action} failed. Please check your connection and file size (under 700 KB).`);
+        resetButtons();
+    };
+
     if (_editingId) {
         db.collection(_doubtsConfig.collection).doc(_editingId).update(payload)
             .then(() => closeModal())
-            .catch(() => { alert("Update failed"); resetButtons(); });
+            .catch((err) => handleSaveError("Update", err));
     } else {
         payload.chapter = currentActiveChapter;
         payload.mode = _currentMode;
@@ -803,7 +880,7 @@ function processToDatabase(payload) {
 
         db.collection(_doubtsConfig.collection).add(payload)
             .then(() => closeModal())
-            .catch(() => { alert("Save failed"); resetButtons(); });
+            .catch((err) => handleSaveError("Save", err));
     }
 }
 
@@ -812,17 +889,19 @@ function resetButtons() {
     saveBtn.disabled = false;
     document.getElementById('cancel-btn').disabled = false;
 
-    const icon = `<svg viewBox="0 0 24 24" width="18" height="18"><path d="M17 3H5c-1.11 0-2 .9-2 2v14c0 1.1.89 2 2 2h14c1.1 0 2-.9 2-2V7l-4-4zm-5 16c-1.66 0-3-1.34-3-3s1.34-3 3-3 3 1.34 3-3-1.34-3-3-3zm3-10H5V5h10v4z"/></svg>`;
+    const icon = `<svg viewBox="0 0 24 24" width="18" height="18"><path d="M17 3H5c-1.11 0-2 .9-2 2v14c0 1.1.89 2 2 2h14c1.1 0 2-.9 2-2V7l-4-4zm-5 16c-1.66 0-3-1.34-3-3s1.34-3 3-3 3 1.34 3 3-1.34 3-3 3zm3-10H5V5h10v4z"/></svg>`;
     saveBtn.innerHTML = _editingId ? `${icon} Update` : `${icon} Save`;
 }
 
 function viewPDF(id) {
     const item = _allGlobalQuestions.find(q => q.id === id) || _activeQuestionsArray.find(q => q.id === id);
 
-    if (!item || !item.fileData) return;
+    if (!item || !item.fileData || typeof item.fileData !== 'string') return;
 
     try {
-        const base64Data = item.fileData.split(',')[1];
+        const parts = item.fileData.split(',');
+        const base64Data = parts.length > 1 ? parts[1] : '';
+        if (!base64Data) throw new Error('Missing base64 payload');
         const byteCharacters = atob(base64Data);
         const byteNumbers = new Array(byteCharacters.length);
         for (let i = 0; i < byteCharacters.length; i++) {
@@ -833,7 +912,7 @@ function viewPDF(id) {
         const blobUrl = URL.createObjectURL(blob);
 
         window.open(blobUrl, '_blank');
-        setTimeout(() => URL.revokeObjectURL(blobUrl), 10000);
+        setTimeout(() => URL.revokeObjectURL(blobUrl), 60000);
     } catch (error) {
         console.error("Error generating PDF:", error);
         alert("Could not open PDF. The file data might be corrupted.");

@@ -431,8 +431,8 @@ window.addEventListener('click', function(e) {
     }
 });
 
-// Default Date to Today
-document.getElementById('mock-date').value = new Date().toISOString().split('T')[0];
+// Default Date to Today (Local Time)
+document.getElementById('mock-date').value = getLocalISOString(new Date());
 
 function autoFillTotalMarks() {
     const type = document.getElementById('mock-type').value;
@@ -515,7 +515,9 @@ function showToast(message, type = 'success') {
     const container = document.getElementById('toast-container');
     const toast = document.createElement('div');
     toast.className = `toast ${type}`;
-    toast.innerHTML = `<span>${message}</span>`;
+    const span = document.createElement('span');
+    span.textContent = message;
+    toast.appendChild(span);
     container.appendChild(toast);
     setTimeout(() => { toast.remove(); }, 3000);
 }
@@ -547,17 +549,19 @@ function editMock(id) {
     document.getElementById('mock-date').value = mock.date;
     document.getElementById('mock-total').value = mock.total;
     document.getElementById('mock-scored').value = mock.scored;
-    document.getElementById('mock-percentile').value = mock.percentile || '';
-    document.getElementById('mock-accuracy').value = mock.accuracy || '';
+    document.getElementById('mock-percentile').value = mock.percentile ?? '';
+    document.getElementById('mock-accuracy').value = mock.accuracy ?? '';
     
-    document.getElementById('mock-attempted').value = mock.attempted || '';
-    document.getElementById('mock-right').value = mock.right || '';
-    document.getElementById('mock-wrong').value = mock.wrong || '';
-    document.getElementById('mock-unattempted').value = mock.unattempted || '';
+    document.getElementById('mock-attempted').value = mock.attempted ?? '';
+    document.getElementById('mock-right').value = mock.right ?? '';
+    document.getElementById('mock-wrong').value = mock.wrong ?? '';
+    document.getElementById('mock-unattempted').value = mock.unattempted ?? '';
     document.getElementById('mock-notes').value = mock.notes || '';
 
+    const saveBtn = document.getElementById('save-btn');
+    saveBtn.disabled = false;
     document.getElementById('form-title-text').innerText = 'Edit Test Stats';
-    document.getElementById('save-btn').innerHTML = `
+    saveBtn.innerHTML = `
         <svg class="icon-md" viewBox="0 0 24 24"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"></path><polyline points="17 21 17 13 7 13 7 21"></polyline><polyline points="7 3 7 8 15 8"></polyline></svg>
         Update Results
     `;
@@ -570,7 +574,8 @@ function cancelEdit() {
     editingMockId = null;
     
     document.getElementById('mock-name').value = '';
-    document.getElementById('mock-date').value = new Date().toISOString().split('T')[0];
+    document.getElementById('mock-date').value = getLocalISOString(new Date());
+    document.getElementById('mock-scored').value = '';
     document.getElementById('mock-percentile').value = '';
     document.getElementById('mock-accuracy').value = '';
     
@@ -581,13 +586,22 @@ function cancelEdit() {
     document.getElementById('mock-notes').value = '';
     autoFillTotalMarks(); 
 
+    const saveBtn = document.getElementById('save-btn');
+    saveBtn.disabled = false;
     document.getElementById('form-title-text').innerText = 'Log New Test';
-    document.getElementById('save-btn').innerHTML = `
+    saveBtn.innerHTML = `
         <svg class="icon-md" viewBox="0 0 24 24"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
         Save Results
     `;
     document.getElementById('cancel-edit-btn').style.display = 'none';
     closeLogModal();
+}
+
+function parseOptionalNumber(raw, isInt = false) {
+    const trimmed = String(raw ?? '').trim();
+    if (trimmed === '') return null;
+    const val = isInt ? parseInt(trimmed, 10) : parseFloat(trimmed);
+    return Number.isFinite(val) ? val : null;
 }
 
 function saveMock() {
@@ -597,17 +611,17 @@ function saveMock() {
     
     const total = parseFloat(document.getElementById('mock-total').value);
     const scored = parseFloat(document.getElementById('mock-scored').value);
-    const percentile = parseFloat(document.getElementById('mock-percentile').value) || null;
-    const accuracy = parseFloat(document.getElementById('mock-accuracy').value) || null;
-    const attempted = parseInt(document.getElementById('mock-attempted').value) || null;
-    const right = parseInt(document.getElementById('mock-right').value) || null;
-    const wrong = parseInt(document.getElementById('mock-wrong').value) || null;
-    const unattempted = parseInt(document.getElementById('mock-unattempted').value) || null;
+    const percentile = parseOptionalNumber(document.getElementById('mock-percentile').value);
+    const accuracy = parseOptionalNumber(document.getElementById('mock-accuracy').value);
+    const attempted = parseOptionalNumber(document.getElementById('mock-attempted').value, true);
+    const right = parseOptionalNumber(document.getElementById('mock-right').value, true);
+    const wrong = parseOptionalNumber(document.getElementById('mock-wrong').value, true);
+    const unattempted = parseOptionalNumber(document.getElementById('mock-unattempted').value, true);
 
     const notes = document.getElementById('mock-notes').value.trim();
 
-    if (!name || !date || isNaN(total) || isNaN(scored)) {
-        showToast("Please fill in all required fields properly (Name, Date, Scores).", "error");
+    if (!name || !date || !Number.isFinite(total) || total <= 0 || !Number.isFinite(scored) || scored > total) {
+        showToast("Please fill in valid required fields (Name, Date, Total > 0, Score ≤ Total).", "error");
         return;
     }
 
@@ -679,23 +693,29 @@ function updateDashboard() {
         tbody.innerHTML = '<tr><td colspan="8" style="text-align: center; color: #64748b; padding: 20px;">No tests match this filter.</td></tr>';
     } else {
         const displayTable = [...tableDataList].reverse();
-        displayTable.forEach(mock => {
+        const rowsHtml = displayTable.map(mock => {
             const mockType = mock.type || 'Full Mock';
-            let typeBadgeColor = mockType === 'Full Mock' ? 'var(--primary)' : 'var(--target)';
+            const typeBadgeColor = mockType === 'Full Mock' ? 'var(--primary)' : 'var(--target)';
+            const hasPct = mock.percentile !== null && mock.percentile !== undefined && mock.percentile !== '';
+            const hasAcc = mock.accuracy !== null && mock.accuracy !== undefined && mock.accuracy !== '';
+            const badgeClass = hasPct ? (mock.percentile >= 90 ? 'badge-good' : (mock.percentile >= 75 ? 'badge-warn' : 'badge-bad')) : '';
+            const pctDisplay = hasPct ? `<span class="badge ${badgeClass}">${mock.percentile}%ile</span>` : '-';
+            const accDisplay = hasAcc ? `${mock.accuracy}%` : '-';
+            const notesContent = escapeHTML(mock.notes || 'No notes provided for this test.');
+            const safeName = escapeHTML(mock.name);
+            const attemptedVal = mock.attempted ?? '-';
+            const rightVal = mock.right ?? '-';
+            const wrongVal = mock.wrong ?? '-';
+            const unattemptedVal = mock.unattempted ?? '-';
             
-            const badgeClass = mock.percentile >= 90 ? 'badge-good' : (mock.percentile >= 75 ? 'badge-warn' : 'badge-bad');
-            const pctDisplay = mock.percentile ? `<span class="badge ${badgeClass}">${mock.percentile}%ile</span>` : '-';
-            const accDisplay = mock.accuracy ? `${mock.accuracy}%` : '-';
-            const notesContent = mock.notes || 'No notes provided for this test.';
-            
-            const d = new Date(mock.date);
+            const d = parseLocalDate(mock.date);
             const dateStr = d.toLocaleDateString('en-GB', { day: '2-digit', month: 'short' });
 
-            tbody.innerHTML += `
+            return `
                 <tr class="main-row" onclick="toggleDetails('details-${mock.id}', this)">
                     <td style="font-weight: 500;">${dateStr}</td>
-                    <td><span class="type-badge" style="color: ${typeBadgeColor}; border-color: ${typeBadgeColor}40;">${mockType.replace(' Sectional', '')}</span></td>
-                    <td>${mock.name}</td>
+                    <td><span class="type-badge" style="color: ${typeBadgeColor}; border-color: ${typeBadgeColor}40;">${escapeHTML(mockType.replace(' Sectional', ''))}</span></td>
+                    <td>${safeName}</td>
                     <td style="font-weight: bold; color: var(--text);">${mock.scored} <span style="font-size:0.8rem; color:#64748b; font-weight:normal;">/ ${mock.total}</span></td>
                     <td>${pctDisplay}</td>
                     <td>${accDisplay}</td>
@@ -720,10 +740,10 @@ function updateDashboard() {
                     <td colspan="8" style="padding: 0; border-bottom: 1px solid var(--border);">
                         <div class="details-content">
                             <div style="display: flex; gap: 15px; margin-bottom: 15px; flex-wrap: wrap;">
-                                <span class="badge" style="background: var(--card-bg); border: 1px solid var(--border); color: var(--text);">Attempted: <b style="color: var(--primary);">${mock.attempted || '-'}</b></span>
-                                <span class="badge badge-good">Right: <b>${mock.right || '-'}</b></span>
-                                <span class="badge badge-bad">Wrong: <b>${mock.wrong || '-'}</b></span>
-                                <span class="badge" style="background: var(--bg); border: 1px solid var(--border); color: #64748b;">Unattempted: <b>${mock.unattempted || '-'}</b></span>
+                                <span class="badge" style="background: var(--card-bg); border: 1px solid var(--border); color: var(--text);">Attempted: <b style="color: var(--primary);">${attemptedVal}</b></span>
+                                <span class="badge badge-good">Right: <b>${rightVal}</b></span>
+                                <span class="badge badge-bad">Wrong: <b>${wrongVal}</b></span>
+                                <span class="badge" style="background: var(--bg); border: 1px solid var(--border); color: #64748b;">Unattempted: <b>${unattemptedVal}</b></span>
                             </div>
                             <div style="display: flex; align-items: center; gap: 8px; color: var(--target); font-weight: bold; margin-bottom: 8px;">
                                 <svg class="icon-sm" viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2-2z"></path></svg>
@@ -735,14 +755,17 @@ function updateDashboard() {
                 </tr>
             `;
         });
+        tbody.innerHTML = rowsHtml.join('');
     }
 
     let totalScore = 0;
     let totalPercentile = 0;
     let validPercentiles = 0;
-    let highestScore = 0;
+    let highestScore = -Infinity;
 
     const labels = [];
+    const percentileLabels = [];
+    const accuracyLabels = [];
     const scorePoints = [];
     const percentilePoints = [];
     const accuracyPoints = []; 
@@ -753,26 +776,35 @@ function updateDashboard() {
         document.getElementById('stat-avg-score').innerText = '0';
         document.getElementById('stat-avg-percentile').innerText = '0%';
         document.getElementById('stat-highest').innerText = '0';
-        renderCharts([], [], [], [], []);
+        renderCharts([], [], [], [], [], [], []);
         return;
     }
 
     analysisDataList.forEach(mock => {
         totalScore += mock.scored;
         if (mock.scored > highestScore) highestScore = mock.scored;
-        if (mock.percentile) {
+        const hasPct = mock.percentile !== null && mock.percentile !== undefined && mock.percentile !== '';
+        const hasAcc = mock.accuracy !== null && mock.accuracy !== undefined && mock.accuracy !== '';
+        const hasAtt = mock.attempted !== null && mock.attempted !== undefined && mock.attempted !== '';
+
+        const d = parseLocalDate(mock.date);
+        const dateLabel = d.toLocaleDateString('en-GB', { day: '2-digit', month: 'short' });
+        labels.push(dateLabel);
+        scorePoints.push(mock.scored);
+
+        if (hasPct) {
             totalPercentile += mock.percentile;
             validPercentiles++;
+            percentilePoints.push(mock.percentile);
+            percentileLabels.push(dateLabel);
         }
-
-        const d = new Date(mock.date);
-        labels.push(d.toLocaleDateString('en-GB', { day: '2-digit', month: 'short' }));
-        scorePoints.push(mock.scored);
-        if (mock.percentile) percentilePoints.push(mock.percentile);
-        if (mock.accuracy) accuracyPoints.push(mock.accuracy); 
+        if (hasAcc) {
+            accuracyPoints.push(mock.accuracy);
+            accuracyLabels.push(dateLabel);
+        }
         
         // Push Scatter Data (Attempted vs Accuracy)
-        if (mock.attempted && mock.accuracy) {
+        if (hasAtt && hasAcc) {
             scatterData.push({ x: mock.attempted, y: mock.accuracy });
         }
     });
@@ -783,12 +815,12 @@ function updateDashboard() {
     document.getElementById('stat-total').innerText = tableDataList.length;
     document.getElementById('stat-avg-score').innerText = avgScore;
     document.getElementById('stat-avg-percentile').innerText = `${avgPercentile}%`;
-    document.getElementById('stat-highest').innerText = highestScore;
+    document.getElementById('stat-highest').innerText = highestScore === -Infinity ? 0 : highestScore;
 
-    renderCharts(labels, scorePoints, percentilePoints, accuracyPoints, scatterData);
+    renderCharts(labels, scorePoints, percentileLabels, percentilePoints, accuracyLabels, accuracyPoints, scatterData);
 }
 
-function renderCharts(labels, scores, percentiles, accuracies, scatterData) {
+function renderCharts(labels, scores, percentileLabels, percentiles, accuracyLabels, accuracies, scatterData) {
     const textColor = getComputedStyle(document.body).getPropertyValue('--text').trim();
     const gridColor = 'rgba(255, 255, 255, 0.05)';
     
@@ -810,7 +842,7 @@ function renderCharts(labels, scores, percentiles, accuracies, scatterData) {
     gradientPct.addColorStop(0, 'rgba(34, 197, 94, 0.4)'); gradientPct.addColorStop(1, 'rgba(34, 197, 94, 0)');
     percentileChartInstance = new Chart(ctxPct, {
         type: 'line',
-        data: { labels: labels.slice(labels.length - percentiles.length), datasets: [{ label: 'Percentile', data: percentiles, borderColor: '#22c55e', backgroundColor: gradientPct, borderWidth: 3, tension: 0.3, fill: true, pointBackgroundColor: '#ffffff', pointBorderColor: '#22c55e', pointRadius: 4, pointHoverRadius: 6 }] },
+        data: { labels: percentileLabels, datasets: [{ label: 'Percentile', data: percentiles, borderColor: '#22c55e', backgroundColor: gradientPct, borderWidth: 3, tension: 0.3, fill: true, pointBackgroundColor: '#ffffff', pointBorderColor: '#22c55e', pointRadius: 4, pointHoverRadius: 6 }] },
         options: { responsive: true, maintainAspectRatio: false, scales: { y: { max: 100, min: 0, ticks: { color: textColor, stepSize: 20 }, grid: { color: gridColor } }, x: { ticks: { color: textColor }, grid: { display: false } } }, plugins: { legend: { display: false } } }
     });
 
@@ -821,7 +853,7 @@ function renderCharts(labels, scores, percentiles, accuracies, scatterData) {
     gradientAcc.addColorStop(0, 'rgba(245, 158, 11, 0.4)'); gradientAcc.addColorStop(1, 'rgba(245, 158, 11, 0)');
     accuracyChartInstance = new Chart(ctxAcc, {
         type: 'line',
-        data: { labels: labels.slice(labels.length - accuracies.length), datasets: [{ label: 'Accuracy (%)', data: accuracies, borderColor: '#f59e0b', backgroundColor: gradientAcc, borderWidth: 3, tension: 0.3, fill: true, pointBackgroundColor: '#ffffff', pointBorderColor: '#f59e0b', pointRadius: 4, pointHoverRadius: 6 }] },
+        data: { labels: accuracyLabels, datasets: [{ label: 'Accuracy (%)', data: accuracies, borderColor: '#f59e0b', backgroundColor: gradientAcc, borderWidth: 3, tension: 0.3, fill: true, pointBackgroundColor: '#ffffff', pointBorderColor: '#f59e0b', pointRadius: 4, pointHoverRadius: 6 }] },
         options: { responsive: true, maintainAspectRatio: false, scales: { y: { max: 100, min: 0, ticks: { color: textColor, stepSize: 20 }, grid: { color: gridColor } }, x: { ticks: { color: textColor }, grid: { display: false } } }, plugins: { legend: { display: false } } }
     });
 

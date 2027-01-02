@@ -244,7 +244,9 @@ function showToast(message, type = 'success') {
     const container = document.getElementById('toast-container');
     const toast = document.createElement('div');
     toast.className = `toast ${type}`;
-    toast.innerHTML = `<span>${message}</span>`;
+    const span = document.createElement('span');
+    span.textContent = message;
+    toast.appendChild(span);
     
     container.appendChild(toast);
 
@@ -262,7 +264,14 @@ let dashboardData = {
 };
 
 let tagsData = {};
-let momentumDataObj = {}; 
+let momentumDataObj = {};
+let tagsBySubject = {};
+let momentumBySubject = {};
+let momentumDateKeys = [];
+
+const tagAliasMap = {
+    'Calc': 'Calculation'
+};
 
 let subjectChartInstance = null;
 let statusChartInstance = null;
@@ -278,6 +287,28 @@ const collectionsMap = {
 const collections = Object.keys(collectionsMap);
 let activeListeners = [];
 
+function recomputeAggregates() {
+    tagsData = {};
+    momentumDataObj = {};
+    momentumDateKeys.forEach(dateStr => {
+        momentumDataObj[dateStr] = 0;
+    });
+
+    Object.values(tagsBySubject).forEach(subjTags => {
+        Object.entries(subjTags).forEach(([tag, count]) => {
+            tagsData[tag] = (tagsData[tag] || 0) + count;
+        });
+    });
+
+    Object.values(momentumBySubject).forEach(subjMomentum => {
+        Object.entries(subjMomentum).forEach(([dateStr, count]) => {
+            if (momentumDataObj[dateStr] !== undefined) {
+                momentumDataObj[dateStr] += count;
+            }
+        });
+    });
+}
+
 function fetchDashboardData(daysFilter = 'all') {
     document.getElementById('loading-overlay').style.display = 'flex';
     document.getElementById('loading-overlay').style.opacity = '1';
@@ -289,30 +320,35 @@ function fetchDashboardData(daysFilter = 'all') {
     Object.keys(dashboardData).forEach(key => {
         dashboardData[key] = { total: 0, wrong: 0, unattempted: 0 };
     });
-    tagsData = {}; 
+    tagsData = {};
+    tagsBySubject = {};
+    momentumBySubject = {};
 
     // Setup Momentum Dates
     let momentumDays = daysFilter === 'all' ? 14 : parseInt(daysFilter);
-    if (momentumDays > 30) momentumDays = 30; 
+    if (momentumDays > 30) momentumDays = 30;
     
+    momentumDateKeys = [];
     momentumDataObj = {};
     for (let i = momentumDays - 1; i >= 0; i--) {
         let d = new Date();
         d.setDate(d.getDate() - i);
         let dateStr = d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+        momentumDateKeys.push(dateStr);
         momentumDataObj[dateStr] = 0;
     }
 
     let startDate = null;
     if (daysFilter !== 'all') {
         startDate = new Date();
-        startDate.setDate(startDate.getDate() - parseInt(daysFilter));
+        startDate.setDate(startDate.getDate() - (parseInt(daysFilter) - 1));
+        startDate.setHours(0, 0, 0, 0);
     }
 
     let collectionsLoaded = 0;
 
-   collections.forEach(collectionName => {
-    const subject = collectionsMap[collectionName];
+    collections.forEach(collectionName => {
+        const subject = collectionsMap[collectionName];
         let query = db.collection(collectionName);
         
         if (startDate) {
@@ -324,38 +360,49 @@ function fetchDashboardData(daysFilter = 'all') {
             dashboardData[subject].wrong = 0;
             dashboardData[subject].unattempted = 0;
 
+            const subjTags = {};
+            const subjMomentum = {};
+
             snapshot.forEach(doc => {
                 const data = doc.data();
                 
                 if (data.status === 'Wrong') dashboardData[subject].wrong++;
                 if (data.status === 'Unattempted') dashboardData[subject].unattempted++;
 
-                // Track Tags
+                // Track Tags per subject to avoid double-counting on live updates
                 let docTags = data.tags || (data.tag ? [data.tag] : ['Untagged']);
-                if(!Array.isArray(docTags)) docTags = [docTags];
-                docTags.forEach(tag => {
-                    if(tag !== 'Untagged') tagsData[tag] = (tagsData[tag] || 0) + 1;
+                if (!Array.isArray(docTags)) docTags = [docTags];
+                docTags.forEach(rawTag => {
+                    if (rawTag && rawTag !== 'Untagged') {
+                        const tag = tagAliasMap[rawTag] || rawTag;
+                        subjTags[tag] = (subjTags[tag] || 0) + 1;
+                    }
                 });
 
-                // Track Momentum 
-                if (data.timestamp) {
+                // Track Momentum per subject
+                if (data.timestamp && typeof data.timestamp.toDate === 'function') {
                     let docDate = data.timestamp.toDate();
                     let dateStr = docDate.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
                     if (momentumDataObj[dateStr] !== undefined) {
-                        momentumDataObj[dateStr]++;
+                        subjMomentum[dateStr] = (subjMomentum[dateStr] || 0) + 1;
                     }
                 }
             });
+
+            tagsBySubject[subject] = subjTags;
+            momentumBySubject[subject] = subjMomentum;
+            recomputeAggregates();
 
             if (collectionsLoaded < collections.length) {
                 collectionsLoaded++;
                 if (collectionsLoaded === collections.length) {
                     hideLoading();
                     showToast("Data refreshed successfully", "success");
-                    updateDashboardUI(); 
+                    updateDashboardUI();
                 }
+            } else {
+                updateDashboardUI();
             }
-            if (collectionsLoaded === collections.length) updateDashboardUI();
             
         }, (error) => {
             console.warn(`Error in ${collectionName}:`, error);
@@ -503,8 +550,8 @@ function updateDashboardUI() {
         const sortedTagValues = sortedTags.map(tag => tagsData[tag]);
 
         if (tagsChartInstance) {
-            tagsChartInstance.data.labels = sortedTags;
-            tagsChartInstance.data.datasets[0].data = sortedTagValues;
+            tagsChartInstance.data.labels = sortedTags.length > 0 ? sortedTags : ['No Data'];
+            tagsChartInstance.data.datasets[0].data = sortedTagValues.length > 0 ? sortedTagValues : [0];
             tagsChartInstance.options.scales.y.grid.color = gridColor;
             tagsChartInstance.update();
         } else {

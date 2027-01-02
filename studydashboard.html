@@ -361,7 +361,16 @@ let currentFilter = 'All';
 let previousPercentage = -1; 
 let weeklyChartInstance = null;
 let currentChartTab = 'completion'; 
-let lastAnalyticsData = null; 
+let lastAnalyticsData = null;
+let currentTargetsMap = {};
+
+function resetAddTaskButton() {
+    const btn = document.getElementById('add-task-btn');
+    if (btn) {
+        btn.disabled = false;
+        btn.innerHTML = `<svg viewBox="0 0 24 24" width="18" height="18"><path d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z"/></svg> Add Target`;
+    }
+}
 
 function showCustomDialog({ type = 'alert', title = 'Notice', message = '', placeholder = '', defaultValue = '' }) {
     return new Promise((resolve) => {
@@ -420,7 +429,7 @@ function initDate() {
 }
 
 function updateDateHeader(selectedDateStr) {
-    const selectedDate = new Date(selectedDateStr);
+    const selectedDate = parseLocalDate(selectedDateStr);
     const todayStr = getLocalISOString(new Date());
     const headerText = document.getElementById('display-date-text');
     if (selectedDateStr === todayStr) {
@@ -459,8 +468,8 @@ function fetchReflection(date, isPastDate) {
     reflectionUnsubscribe = db.collection("dailyReflections").doc(date)
         .onSnapshot((doc) => {
             if (doc.exists) {
-                currentReflection = doc.data().reflection;
-                content.innerHTML = `<p style="margin: 0; font-style: italic; color: var(--text); line-height: 1.5;">"${currentReflection}"</p>`;
+                currentReflection = doc.data().reflection || "";
+                content.innerHTML = `<p style="margin: 0; font-style: italic; color: var(--text); line-height: 1.5;">"${escapeHTML(currentReflection)}"</p>`;
                 addBtn.style.display = 'none';
                 editBtn.style.display = isPastDate ? 'none' : 'flex';
             } else {
@@ -516,9 +525,10 @@ function fetchTargets() {
     document.getElementById('carry-over-btn').style.display = isReadOnly ? 'none' : 'flex';
     
     editingTargetId = null;
-    document.getElementById('add-task-btn').innerText = "Add Target";
+    resetAddTaskButton();
     document.getElementById('new-task-text').value = '';
-    previousPercentage = -1; 
+    previousPercentage = -1;
+    currentTargetsMap = {};
     
     const listContainer = document.getElementById('task-list');
     
@@ -589,6 +599,7 @@ function fetchTargets() {
 }
 
 function renderTask(id, data, container, isPastDate) {
+    currentTargetsMap[id] = data;
     const div = document.createElement('div');
     div.className = `task-item ${data.completed ? 'completed' : ''}`;
     div.setAttribute('data-subject', data.subject);
@@ -596,13 +607,14 @@ function renderTask(id, data, container, isPastDate) {
     if (currentFilter !== 'All' && data.subject !== currentFilter) { div.classList.add('task-hidden'); }
     
     const checkIcon = data.completed ? `<svg viewBox="0 0 24 24" width="16" height="16"><path d="M9 16.17L4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z"/></svg>` : ``;
-    const safeTaskText = data.task ? data.task.replace(/'/g, "\\'") : "";
+    const safeTaskHTML = escapeHTML(data.task || '');
+    const safeSubject = escapeHTML(data.subject || 'Other');
 
-    const toggleAction = isPastDate ? '' : `onclick="toggleTask('${id}', ${data.completed})"`;
+    const toggleAction = isPastDate ? '' : `onclick="toggleTask('${id}', ${Boolean(data.completed)})"`;
     const cursorStyle = isPastDate ? 'cursor: default;' : 'cursor: pointer;';
     
     const actionButtons = isPastDate ? '' : `
-        <button class="icon-btn edit-btn" onclick="editTarget('${id}', '${safeTaskText}', '${data.subject}')" title="Edit">
+        <button class="icon-btn edit-btn" onclick="editTarget('${id}')" title="Edit">
             <svg viewBox="0 0 24 24" width="18" height="18"><path d="M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25zM20.71 7.04c.39-.39.39-1.02 0-1.41l-2.34-2.34a.9959.9959 0 0 0-1.41 0l-1.83 1.83 3.75 3.75 1.83-1.83z"/></svg>
         </button>
         <button class="icon-btn delete-btn" onclick="deleteTask('${id}')" title="Delete">
@@ -613,10 +625,10 @@ function renderTask(id, data, container, isPastDate) {
     div.innerHTML = `
         <div class="task-left" ${toggleAction} style="${cursorStyle}">
             <div class="custom-checkbox" style="${cursorStyle}">${checkIcon}</div>
-            <span class="task-text" title="${data.task}" style="${cursorStyle}">${data.task}</span>
+            <span class="task-text" title="${safeTaskHTML}" style="${cursorStyle}">${safeTaskHTML}</span>
         </div>
         <div class="task-right">
-            <span class="subj-badge subj-${data.subject}">${data.subject}</span>
+            <span class="subj-badge subj-${safeSubject}">${safeSubject}</span>
             ${actionButtons}
         </div>
     `;
@@ -624,7 +636,7 @@ function renderTask(id, data, container, isPastDate) {
 }
 
 function renderHoliday(id, data, container, isPastDate) {
-    const reason = data.task ? data.task.replace('Holiday: ', '') : 'Rest Day';
+    const reason = escapeHTML(data.task ? data.task.replace('Holiday: ', '') : 'Rest Day');
     
     const deleteBtn = isPastDate ? '' : `<button class="holiday-delete-btn" onclick="deleteTask('${id}')">Cancel Holiday</button>`;
     
@@ -654,10 +666,12 @@ function updateProgressHoliday() {
     previousPercentage = -1; 
 }
 
-function editTarget(id, taskText, subject) {
+function editTarget(id) {
+    const data = currentTargetsMap[id];
+    if (!data) return;
     editingTargetId = id;
-    document.getElementById('new-task-text').value = taskText;
-    document.getElementById('new-task-subject').value = subject;
+    document.getElementById('new-task-text').value = data.task || '';
+    document.getElementById('new-task-subject').value = data.subject || 'Other';
     document.getElementById('add-task-btn').innerText = "Update Target";
     window.scrollTo({ top: 0, behavior: 'smooth' });
     document.getElementById('new-task-text').focus();
@@ -685,16 +699,26 @@ function addTask() {
         db.collection("dailyTargets").doc(editingTargetId).update({ 
             task: taskText, subject: subject 
         }).then(() => {
-            input.value = ''; editingTargetId = null; btn.disabled = false; btn.innerText = "Add Target"; 
-            document.getElementById('add-task-btn').innerHTML = `<svg viewBox="0 0 24 24" width="18" height="18"><path d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z"/></svg> Add Target`;
+            input.value = '';
+            editingTargetId = null;
+            resetAddTaskButton();
+        }).catch(async (err) => {
+            console.error("Error updating target:", err);
+            btn.disabled = false;
+            btn.innerText = "Update Target";
+            await showCustomDialog({ type: 'alert', title: 'Error', message: 'Failed to update target. Please check your connection.' });
         });
     } else {
         btn.innerText = "Adding...";
         db.collection("dailyTargets").add({
             task: taskText, subject: subject, date: date, completed: false, timestamp: firebase.firestore.FieldValue.serverTimestamp()
         }).then(() => {
-            input.value = ''; btn.disabled = false; btn.innerText = "Add Target";
-            document.getElementById('add-task-btn').innerHTML = `<svg viewBox="0 0 24 24" width="18" height="18"><path d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z"/></svg> Add Target`;
+            input.value = '';
+            resetAddTaskButton();
+        }).catch(async (err) => {
+            console.error("Error adding target:", err);
+            resetAddTaskButton();
+            await showCustomDialog({ type: 'alert', title: 'Error', message: 'Failed to add target. Please check your connection.' });
         });
     }
 }
@@ -808,14 +832,17 @@ async function carryOverTasks() {
     btn.style.opacity = '0.5'; btn.disabled = true;
 
     const targetDateStr = document.getElementById('target-date').value;
-    const targetDate = new Date(targetDateStr);
+    const targetDate = parseLocalDate(targetDateStr);
     targetDate.setDate(targetDate.getDate() - 1);
     const yesterdayStr = getLocalISOString(targetDate);
 
     try {
         const todaySnap = await db.collection("dailyTargets").where("date", "==", targetDateStr).get();
         const todayTaskNames = new Set();
-        todaySnap.forEach(doc => todayTaskNames.add(doc.data().task.trim().toLowerCase()));
+        todaySnap.forEach(doc => {
+            const taskVal = doc.data().task;
+            if (typeof taskVal === 'string') todayTaskNames.add(taskVal.trim().toLowerCase());
+        });
 
         const yesterdaySnap = await db.collection("dailyTargets").where("date", "==", yesterdayStr).get();
 
@@ -824,11 +851,13 @@ async function carryOverTasks() {
 
         yesterdaySnap.forEach(doc => {
             const data = doc.data();
+            const taskStr = typeof data.task === 'string' ? data.task : '';
+            if (!taskStr.trim()) return;
             
-            if (data.isHoliday || data.subject === "Holiday" || (data.task && data.task.startsWith("Holiday:"))) return;
+            if (data.isHoliday || data.subject === "Holiday" || taskStr.startsWith("Holiday:")) return;
             
             const shouldCarryOver = !data.completed;
-            const notAlreadyAdded = !todayTaskNames.has(data.task.trim().toLowerCase());
+            const notAlreadyAdded = !todayTaskNames.has(taskStr.trim().toLowerCase());
             
             if (shouldCarryOver && notAlreadyAdded) {
                 const newRef = db.collection("dailyTargets").doc();
@@ -914,8 +943,8 @@ async function fetchAnalyticsData() {
 
     if (!startDateStr || !endDateStr) return;
 
-    const sDate = new Date(startDateStr).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' });
-    const eDate = new Date(endDateStr).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' });
+    const sDate = parseLocalDate(startDateStr).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' });
+    const eDate = parseLocalDate(endDateStr).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' });
     document.getElementById('analytics-subtitle').innerText = `Data from ${sDate} to ${eDate}`;
 
     try {
@@ -941,14 +970,13 @@ async function fetchAnalyticsData() {
             if (data.isHoliday || data.subject === "Holiday" || (data.task && data.task.startsWith("Holiday:"))) return;
 
             total++;
-            if (subjectStats[data.subject] !== undefined) {
-                subjectStats[data.subject].total++;
-                if (data.completed) {
-                    completed++;
-                    subjectStats[data.subject].completed++;
-                } else {
-                    incomplete++;
-                }
+            const bucket = subjectStats[data.subject] !== undefined ? data.subject : 'Other';
+            subjectStats[bucket].total++;
+            if (data.completed) {
+                completed++;
+                subjectStats[bucket].completed++;
+            } else {
+                incomplete++;
             }
         });
 
